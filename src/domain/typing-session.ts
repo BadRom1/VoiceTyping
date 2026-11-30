@@ -3,6 +3,12 @@ import { netChars, netWpm, wpm, type WordResult } from "./word-result";
 
 export const DEFAULT_WORD_COUNT = 30;
 
+export function assertValidWordCount(wordCount: number): void {
+  if (!Number.isInteger(wordCount) || wordCount < 1) {
+    throw new RangeError(`wordCount must be a positive integer, got ${wordCount}`);
+  }
+}
+
 /**
  * State of one dictation session of `wordCount` words. All instants are in milliseconds and
  * supplied by the caller.
@@ -26,9 +32,7 @@ export class TypingSession {
   }
 
   static start(firstWord: Word, wordCount: number = DEFAULT_WORD_COUNT): TypingSession {
-    if (!Number.isInteger(wordCount) || wordCount < 1) {
-      throw new RangeError(`wordCount must be a positive integer, got ${wordCount}`);
-    }
+    assertValidWordCount(wordCount);
     return new TypingSession(firstWord, wordCount);
   }
 

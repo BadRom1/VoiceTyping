@@ -1,0 +1,92 @@
+import { PacingPolicy } from "../domain";
+import type { ApplicationContext } from "./context";
+import { OnKeystroke } from "./on-keystroke";
+import type { ClockPort, SpeechPort, WordSourcePort } from "./ports";
+import { SessionStore } from "./session-store";
+import type { SessionView } from "./session-view";
+import { StartSession } from "./start-session";
+import { Tick } from "./tick";
+
+export class FakeClock implements ClockPort {
+  private current = 0;
+
+  now(): number {
+    return this.current;
+  }
+
+  advance(ms: number): void {
+    this.current += ms;
+  }
+}
+
+export class SpeechSpy implements SpeechPort {
+  readonly spoken: string[] = [];
+  /** Called on every utterance, before it is recorded. */
+  onSpeak: (word: string) => void = () => {};
+
+  speak(word: string): void {
+    this.onSpeak(word);
+    this.spoken.push(word);
+  }
+}
+
+export class ScriptedWordSource implements WordSourcePort {
+  calls = 0;
+  /** When set, the call with this zero-based index throws once instead of returning a word. */
+  failOnCall: number | undefined = undefined;
+  private readonly script: readonly string[];
+
+  constructor(script: readonly string[]) {
+    this.script = script;
+  }
+
+  next(): string {
+    if (this.failOnCall === this.calls) {
+      this.failOnCall = undefined;
+      throw new Error("The word source is unavailable");
+    }
+    const word = this.script[this.calls];
+    if (word === undefined) {
+      throw new Error(`The scripted word source ran out after ${this.calls} words`);
+    }
+    this.calls += 1;
+    return word;
+  }
+}
+
+export interface Harness {
+  readonly clock: FakeClock;
+  readonly speech: SpeechSpy;
+  readonly source: ScriptedWordSource;
+  readonly store: SessionStore;
+  readonly startSession: StartSession;
+  readonly onKeystroke: OnKeystroke;
+  readonly tick: Tick;
+  /** Presses each character of `text` as its own key, without advancing the clock. */
+  press(text: string): SessionView | undefined;
+}
+
+export function createHarness(script: readonly string[], policy: PacingPolicy = new PacingPolicy()): Harness {
+  const clock = new FakeClock();
+  const speech = new SpeechSpy();
+  const source = new ScriptedWordSource(script);
+  const store = new SessionStore();
+  const context: ApplicationContext = { store, policy, speech, clock, words: source };
+  const onKeystroke = new OnKeystroke(context);
+  return {
+    clock,
+    speech,
+    source,
+    store,
+    startSession: new StartSession(context),
+    onKeystroke,
+    tick: new Tick(context),
+    press(text) {
+      let view: SessionView | undefined;
+      for (const key of text) {
+        view = onKeystroke.execute(key);
+      }
+      return view;
+    },
+  };
+}

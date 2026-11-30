@@ -49,16 +49,23 @@ export class PacingPolicy {
     this.config = Object.freeze(config);
   }
 
-  /** Raw (accuracy-independent) WPM over the last non-pause words, clamped to [minWpm, maxWpm]. */
+  /**
+   * Raw (accuracy-independent) WPM actually typed over the last `windowSize` non-pause words.
+   * Not clamped; 0 when no word is usable.
+   */
+  measuredWpm(history: readonly WordResult[]): number {
+    const { windowSize, pauseWpm } = this.config;
+    const recent = history.filter((result) => isUsable(result, pauseWpm)).slice(-windowSize);
+    const chars = recent.reduce((sum, result) => sum + rawChars(result), 0);
+    const elapsedMs = recent.reduce((sum, result) => sum + durationMs(result), 0);
+    return wpm(chars, elapsedMs);
+  }
+
+  /** Pace used to drive announcements: the measured WPM clamped to [minWpm, maxWpm], or startWpm without usable history. */
   rollingWpm(history: readonly WordResult[]): number {
-    const { windowSize, startWpm, minWpm, maxWpm, pauseWpm } = this.config;
-    const window = history.filter((result) => isUsable(result, pauseWpm)).slice(-windowSize);
-    if (window.length === 0) {
-      return startWpm;
-    }
-    const chars = window.reduce((sum, result) => sum + rawChars(result), 0);
-    const elapsedMs = window.reduce((sum, result) => sum + durationMs(result), 0);
-    return Math.min(maxWpm, Math.max(minWpm, wpm(chars, elapsedMs)));
+    const { startWpm, minWpm, maxWpm } = this.config;
+    const measured = this.measuredWpm(history);
+    return measured === 0 ? startWpm : Math.min(maxWpm, Math.max(minWpm, measured));
   }
 
   decide(currentWord: Word, history: readonly WordResult[]): PacingDecision {

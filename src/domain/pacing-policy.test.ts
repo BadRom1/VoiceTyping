@@ -185,3 +185,31 @@ describe("PacingPolicy", () => {
     );
   });
 });
+
+describe("PacingPolicy.measuredWpm", () => {
+  const policy = new PacingPolicy();
+
+  it("is 0 without history", () => {
+    expect(policy.measuredWpm([])).toBe(0);
+  });
+
+  it("is 0 when every word is a long pause", () => {
+    expect(policy.measuredWpm(historyAt([3]))).toBe(0);
+    expect(policy.measuredWpm(historyAt([2, 5, 6]))).toBe(0);
+  });
+
+  it("is not clamped to the pacing bounds", () => {
+    expect(policy.measuredWpm(historyAt([12, 12]))).toBeCloseTo(12);
+    expect(policy.measuredWpm(historyAt([300, 300]))).toBeCloseTo(300);
+  });
+
+  it("uses the same window as the rolling WPM", () => {
+    expect(policy.measuredWpm(historyAt([100, 50, 50, 50, 3, 50, 50]))).toBeCloseTo(50);
+    expect(policy.measuredWpm(historyAt([60, 30]))).toBeCloseTo(40);
+  });
+
+  it("is what the rolling WPM clamps", () => {
+    const history = historyAt([40, 80, 60]);
+    expect(policy.rollingWpm(history)).toBeCloseTo(policy.measuredWpm(history));
+  });
+});

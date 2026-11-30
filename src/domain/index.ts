@@ -11,4 +11,4 @@ export {
   type WordResult,
 } from "./word-result";
 export { DEFAULT_PACING_CONFIG, PacingPolicy, type PacingConfig, type PacingDecision } from "./pacing-policy";
-export { DEFAULT_WORD_COUNT, TypingSession } from "./typing-session";
+export { DEFAULT_WORD_COUNT, TypingSession, assertValidWordCount } from "./typing-session";

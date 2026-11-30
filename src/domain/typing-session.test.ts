@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_WORD_COUNT, TypingSession } from "./typing-session";
+import { DEFAULT_WORD_COUNT, TypingSession, assertValidWordCount } from "./typing-session";
 import { Word } from "./word";
 
 function typeText(session: TypingSession, text: string, now: number): void {
@@ -399,5 +399,15 @@ describe("TypingSession", () => {
       expect(session.correctKeystrokes).toBe(1);
       expect(session.totalKeystrokes).toBe(4);
     });
+  });
+});
+
+describe("assertValidWordCount", () => {
+  it.each([1, 2, 30])("accepts %s", (wordCount) => {
+    expect(() => assertValidWordCount(wordCount)).not.toThrow();
+  });
+
+  it.each([0, -1, 2.5, Number.NaN, Number.POSITIVE_INFINITY])("rejects %s", (wordCount) => {
+    expect(() => assertValidWordCount(wordCount)).toThrow(RangeError);
   });
 });
