@@ -1,0 +1,403 @@
+import { describe, expect, it } from "vitest";
+import { DEFAULT_WORD_COUNT, TypingSession } from "./typing-session";
+import { Word } from "./word";
+
+function typeText(session: TypingSession, text: string, now: number): void {
+  for (const char of text) {
+    session.type(char, now);
+  }
+}
+
+/** Types a whole word at `startAt` and validates it at `endAt`. */
+function completeWord(session: TypingSession, text: string, startAt: number, endAt: number): void {
+  typeText(session, text, startAt);
+  session.validate(endAt);
+}
+
+describe("TypingSession", () => {
+  describe("creation", () => {
+    it("starts on the first word with nothing typed", () => {
+      const session = TypingSession.start(Word.of("chat"), 3);
+      expect(session.currentWord?.text).toBe("chat");
+      expect(session.buffer).toBe("");
+      expect(session.typedCount).toBe(0);
+      expect(session.wordCount).toBe(3);
+      expect(session.completedCount).toBe(0);
+      expect(session.history).toEqual([]);
+      expect(session.upcoming).toBeUndefined();
+      expect(session.upcomingAnnounced).toBe(false);
+      expect(session.isFinished).toBe(false);
+      expect(session.currentWordStartedAt).toBeUndefined();
+    });
+
+    it("defaults to 30 words", () => {
+      expect(DEFAULT_WORD_COUNT).toBe(30);
+      expect(TypingSession.start(Word.of("chat")).wordCount).toBe(30);
+    });
+
+    it.each([0, -1, 2.5, Number.NaN])("rejects a word count of %s", (wordCount) => {
+      expect(() => TypingSession.start(Word.of("chat"), wordCount)).toThrow(RangeError);
+    });
+  });
+
+  describe("typing", () => {
+    it("appends correct characters to the buffer", () => {
+      const session = TypingSession.start(Word.of("chat"), 2);
+      typeText(session, "cha", 100);
+      expect(session.buffer).toBe("cha");
+      expect(session.typedCount).toBe(3);
+      expect(session.totalKeystrokes).toBe(3);
+      expect(session.correctKeystrokes).toBe(3);
+    });
+
+    it("starts the first word at its first keystroke", () => {
+      const session = TypingSession.start(Word.of("chat"), 2);
+      session.type("c", 1234);
+      session.type("h", 1500);
+      expect(session.currentWordStartedAt).toBe(1234);
+    });
+
+    it("counts a wrong character as an error without blocking", () => {
+      const session = TypingSession.start(Word.of("chat"), 2);
+      typeText(session, "cxat", 0);
+      expect(session.buffer).toBe("cxat");
+      expect(session.totalKeystrokes).toBe(4);
+      expect(session.correctKeystrokes).toBe(3);
+      expect(session.isFinished).toBe(false);
+    });
+
+    it("counts characters typed beyond the word length as errors", () => {
+      const session = TypingSession.start(Word.of("le"), 2);
+      typeText(session, "lexx", 0);
+      expect(session.buffer).toBe("lexx");
+      expect(session.totalKeystrokes).toBe(4);
+      expect(session.correctKeystrokes).toBe(2);
+    });
+
+    it("ignores an empty input", () => {
+      const session = TypingSession.start(Word.of("le"), 2);
+      session.type("", 50);
+      expect(session.totalKeystrokes).toBe(0);
+      expect(session.currentWordStartedAt).toBeUndefined();
+    });
+  });
+
+  describe("backspace", () => {
+    it("removes the last character of the buffer", () => {
+      const session = TypingSession.start(Word.of("chat"), 2);
+      typeText(session, "chx", 0);
+      session.backspace();
+      expect(session.buffer).toBe("ch");
+    });
+
+    it("keeps counted errors and is not a keystroke", () => {
+      const session = TypingSession.start(Word.of("chat"), 2);
+      typeText(session, "chx", 0);
+      session.backspace();
+      session.type("a", 10);
+      expect(session.totalKeystrokes).toBe(4);
+      expect(session.correctKeystrokes).toBe(3);
+    });
+
+    it("does nothing on an empty buffer", () => {
+      const session = TypingSession.start(Word.of("chat"), 2);
+      session.backspace();
+      expect(session.buffer).toBe("");
+      expect(session.totalKeystrokes).toBe(0);
+    });
+
+    it("removes a whole astral character", () => {
+      const session = TypingSession.start(Word.of("a𝄞"), 2);
+      typeText(session, "a𝄞", 0);
+      session.backspace();
+      expect(session.buffer).toBe("a");
+    });
+  });
+
+  describe("upcoming word", () => {
+    it("holds the upcoming word and its announced flag", () => {
+      const session = TypingSession.start(Word.of("chat"), 2);
+      expect(session.expectsUpcoming).toBe(true);
+      session.setUpcoming(Word.of("chien"));
+      expect(session.upcoming?.text).toBe("chien");
+      expect(session.upcomingAnnounced).toBe(false);
+      session.markUpcomingAnnounced();
+      expect(session.upcomingAnnounced).toBe(true);
+    });
+
+    it("resets the announced flag when the upcoming word is replaced", () => {
+      const session = TypingSession.start(Word.of("chat"), 2);
+      session.setUpcoming(Word.of("chien"));
+      session.markUpcomingAnnounced();
+      session.setUpcoming(Word.of("loup"));
+      expect(session.upcomingAnnounced).toBe(false);
+    });
+
+    it("refuses to mark an announcement without an upcoming word", () => {
+      const session = TypingSession.start(Word.of("chat"), 2);
+      expect(() => session.markUpcomingAnnounced()).toThrow();
+    });
+
+    it("has no upcoming word on the last word", () => {
+      const session = TypingSession.start(Word.of("chat"), 1);
+      expect(session.expectsUpcoming).toBe(false);
+      expect(() => session.setUpcoming(Word.of("chien"))).toThrow();
+    });
+  });
+
+  describe("validation", () => {
+    it("ignores the space on an empty buffer", () => {
+      const session = TypingSession.start(Word.of("chat"), 2);
+      session.validate(100);
+      expect(session.history).toEqual([]);
+      expect(session.totalKeystrokes).toBe(0);
+      expect(session.currentWord?.text).toBe("chat");
+    });
+
+    it("ignores the space after the buffer was emptied with backspace", () => {
+      const session = TypingSession.start(Word.of("chat"), 2);
+      session.type("x", 0);
+      session.backspace();
+      session.validate(100);
+      expect(session.history).toEqual([]);
+      expect(session.totalKeystrokes).toBe(1);
+    });
+
+    it("records a correct word and counts the space as a correct keystroke", () => {
+      const session = TypingSession.start(Word.of("chat"), 2);
+      session.setUpcoming(Word.of("chien"));
+      completeWord(session, "chat", 1000, 2000);
+      expect(session.history).toHaveLength(1);
+      expect(session.history[0]).toMatchObject({ typed: "chat", startedAt: 1000, endedAt: 2000, correct: true });
+      expect(session.history[0]?.word.text).toBe("chat");
+      expect(session.totalKeystrokes).toBe(5);
+      expect(session.correctKeystrokes).toBe(5);
+    });
+
+    it("records a mistyped word and counts the space as an error", () => {
+      const session = TypingSession.start(Word.of("chat"), 2);
+      session.setUpcoming(Word.of("chien"));
+      completeWord(session, "cha", 1000, 2000);
+      expect(session.history[0]).toMatchObject({ typed: "cha", correct: false });
+      expect(session.totalKeystrokes).toBe(4);
+      expect(session.correctKeystrokes).toBe(3);
+    });
+
+    it("moves on to the upcoming word", () => {
+      const session = TypingSession.start(Word.of("chat"), 3);
+      session.setUpcoming(Word.of("chien"));
+      session.markUpcomingAnnounced();
+      completeWord(session, "chat", 1000, 2000);
+      expect(session.currentWord?.text).toBe("chien");
+      expect(session.buffer).toBe("");
+      expect(session.completedCount).toBe(1);
+      expect(session.upcoming).toBeUndefined();
+      expect(session.upcomingAnnounced).toBe(false);
+    });
+
+    it("starts each following word when the previous one is validated", () => {
+      const session = TypingSession.start(Word.of("chat"), 3);
+      session.setUpcoming(Word.of("chien"));
+      completeWord(session, "chat", 1000, 2000);
+      expect(session.currentWordStartedAt).toBe(2000);
+      session.setUpcoming(Word.of("loup"));
+      completeWord(session, "chien", 2400, 3500);
+      expect(session.history[1]).toMatchObject({ startedAt: 2000, endedAt: 3500 });
+    });
+
+    it("refuses to validate a non-final word while the upcoming word is unknown", () => {
+      const session = TypingSession.start(Word.of("chat"), 2);
+      typeText(session, "chat", 0);
+      expect(() => session.validate(500)).toThrow();
+      expect(session.history).toEqual([]);
+      expect(session.buffer).toBe("chat");
+      expect(session.totalKeystrokes).toBe(4);
+    });
+  });
+
+  describe("end of session", () => {
+    function finishedSession(): TypingSession {
+      const session = TypingSession.start(Word.of("chat"), 2);
+      session.setUpcoming(Word.of("chien"));
+      completeWord(session, "chat", 1000, 2000);
+      completeWord(session, "chien", 2100, 3200);
+      return session;
+    }
+
+    it("finishes when the last word is validated", () => {
+      const session = TypingSession.start(Word.of("chat"), 2);
+      session.setUpcoming(Word.of("chien"));
+      completeWord(session, "chat", 1000, 2000);
+      expect(session.isFinished).toBe(false);
+      completeWord(session, "chien", 2100, 3200);
+      expect(session.isFinished).toBe(true);
+      expect(session.completedCount).toBe(2);
+      expect(session.history).toHaveLength(2);
+    });
+
+    it("has no current word once finished", () => {
+      const session = finishedSession();
+      expect(session.currentWord).toBeUndefined();
+      expect(session.currentWordStartedAt).toBeUndefined();
+      expect(session.buffer).toBe("");
+      expect(session.expectsUpcoming).toBe(false);
+    });
+
+    it("ignores typing, backspace and validation once finished", () => {
+      const session = finishedSession();
+      const keystrokes = session.totalKeystrokes;
+      session.type("x", 4000);
+      session.backspace();
+      session.validate(5000);
+      expect(session.buffer).toBe("");
+      expect(session.totalKeystrokes).toBe(keystrokes);
+      expect(session.history).toHaveLength(2);
+    });
+
+    it("finishes a single-word session", () => {
+      const session = TypingSession.start(Word.of("chat"), 1);
+      completeWord(session, "chat", 0, 1000);
+      expect(session.isFinished).toBe(true);
+    });
+  });
+
+  describe("accuracy", () => {
+    it("is 1 before any keystroke", () => {
+      expect(TypingSession.start(Word.of("chat"), 2).accuracy).toBe(1);
+    });
+
+    it("is the share of correct keystrokes, spaces included", () => {
+      const session = TypingSession.start(Word.of("chat"), 1);
+      // c ✓, x ✗, backspace, h ✓, a ✓, t ✓, space ✓ → 5 correct out of 6.
+      typeText(session, "cx", 0);
+      session.backspace();
+      typeText(session, "hat", 0);
+      session.validate(1000);
+      expect(session.accuracy).toBeCloseTo(5 / 6);
+    });
+
+    it("drops when a word is validated with a mistake", () => {
+      const session = TypingSession.start(Word.of("chat"), 1);
+      completeWord(session, "chxt", 0, 1000);
+      // 3 correct letters out of 4, plus an incorrect space.
+      expect(session.accuracy).toBeCloseTo(3 / 5);
+    });
+  });
+
+  describe("speed", () => {
+    it("has a net WPM of 0 before any word is validated", () => {
+      const session = TypingSession.start(Word.of("chat"), 2);
+      session.type("c", 0);
+      expect(session.netWpm).toBe(0);
+      expect(session.netWpmSeries).toEqual([]);
+    });
+
+    it("averages net WPM from the first keystroke to the last validation", () => {
+      const session = TypingSession.start(Word.of("chat"), 2);
+      session.setUpcoming(Word.of("loup"));
+      completeWord(session, "chat", 1000, 2000);
+      completeWord(session, "loup", 2500, 4000);
+      // 10 net characters = 2 standard words in 3 s.
+      expect(session.netWpm).toBeCloseTo(40);
+    });
+
+    it("does not credit mistyped words in the net WPM", () => {
+      const session = TypingSession.start(Word.of("chat"), 2);
+      session.setUpcoming(Word.of("loup"));
+      completeWord(session, "chat", 1000, 2000);
+      completeWord(session, "louo", 2500, 4000);
+      expect(session.netWpm).toBeCloseTo(20);
+    });
+
+    it("exposes the net WPM of each word in order", () => {
+      const session = TypingSession.start(Word.of("chat"), 3);
+      session.setUpcoming(Word.of("loup"));
+      completeWord(session, "chat", 1000, 2000);
+      session.setUpcoming(Word.of("lynx"));
+      completeWord(session, "louo", 2500, 4000);
+      completeWord(session, "lynx", 4100, 6000);
+      const series = session.netWpmSeries;
+      expect(series).toHaveLength(3);
+      expect(series[0]).toBeCloseTo(60);
+      expect(series[1]).toBe(0);
+      expect(series[2]).toBeCloseTo(30);
+    });
+  });
+
+  describe("accented words", () => {
+    it("accepts precomposed accented characters", () => {
+      const session = TypingSession.start(Word.of("été"), 1);
+      completeWord(session, "été", 0, 1000);
+      expect(session.history[0]?.correct).toBe(true);
+      expect(session.accuracy).toBe(1);
+      expect(session.totalKeystrokes).toBe(4);
+    });
+
+    it("accepts characters entered in decomposed (NFD) form", () => {
+      const session = TypingSession.start(Word.of("été"), 1);
+      session.type("e\u0301", 0);
+      session.type("t", 0);
+      session.type("e\u0301", 0);
+      expect(session.buffer).toBe("été");
+      expect(session.typedCount).toBe(3);
+      session.validate(1000);
+      expect(session.history[0]).toMatchObject({ typed: "été", correct: true });
+      expect(session.accuracy).toBe(1);
+    });
+
+    it("composes a combining mark that arrives as its own keystroke", () => {
+      const session = TypingSession.start(Word.of("été"), 1);
+      session.type("e", 0);
+      session.type("\u0301", 0);
+      expect(session.buffer).toBe("é");
+      expect(session.typedCount).toBe(1);
+      expect(session.totalKeystrokes).toBe(1);
+      expect(session.correctKeystrokes).toBe(1);
+      expect(session.accuracy).toBe(1);
+      typeText(session, "té", 0);
+      session.validate(1000);
+      expect(session.history[0]?.correct).toBe(true);
+      expect(session.totalKeystrokes).toBe(4);
+      expect(session.accuracy).toBe(1);
+    });
+
+    it("turns a correct keystroke into an error when a combining mark makes it wrong", () => {
+      const session = TypingSession.start(Word.of("ete"), 1);
+      session.type("e", 0);
+      expect(session.correctKeystrokes).toBe(1);
+      session.type("\u0301", 0);
+      expect(session.buffer).toBe("é");
+      expect(session.totalKeystrokes).toBe(1);
+      expect(session.correctKeystrokes).toBe(0);
+      expect(session.accuracy).toBe(0);
+    });
+
+    it("keeps an error when the composed character is still wrong", () => {
+      const session = TypingSession.start(Word.of("été"), 1);
+      session.type("e", 0);
+      session.type("\u0300", 0);
+      expect(session.buffer).toBe("è");
+      expect(session.totalKeystrokes).toBe(1);
+      expect(session.correctKeystrokes).toBe(0);
+    });
+
+    it("re-evaluates the right keystroke after a backspace", () => {
+      const session = TypingSession.start(Word.of("éé"), 1);
+      typeText(session, "éex", 0);
+      session.backspace();
+      session.type("\u0301", 0);
+      expect(session.buffer).toBe("éé");
+      // é ✓, e ✗ → ✓ once composed, x ✗.
+      expect(session.totalKeystrokes).toBe(3);
+      expect(session.correctKeystrokes).toBe(2);
+    });
+
+    it("counts an unaccented letter as an error", () => {
+      const session = TypingSession.start(Word.of("été"), 1);
+      completeWord(session, "ete", 0, 1000);
+      expect(session.history[0]?.correct).toBe(false);
+      expect(session.correctKeystrokes).toBe(1);
+      expect(session.totalKeystrokes).toBe(4);
+    });
+  });
+});
