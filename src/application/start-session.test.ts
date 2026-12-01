@@ -12,9 +12,11 @@ describe("StartSession", () => {
     const { startSession } = createHarness(["chat", "chien", "loup"]);
     expect(startSession.execute({ wordCount: 3 })).toEqual({
       currentWord: "chat",
+      currentWordSpoken: true,
       typed: "",
       charStates: [],
       upcomingWord: "chien",
+      upcomingWordSpoken: true,
       upcomingAnnounced: false,
       completedCount: 0,
       wordCount: 3,

@@ -1,12 +1,17 @@
 import type { SpeechPort } from "./ports";
 import type { ActiveSession } from "./session-store";
 
-/** Speaks the upcoming word unless there is none or it was already announced. */
+/**
+ * Speaks the upcoming word unless there is none or it was already announced. A word that is not
+ * dictated (a sequence of letters) is marked as announced without a sound.
+ */
 export function announceUpcoming({ session }: ActiveSession, speech: SpeechPort): void {
   if (session.upcoming === undefined || session.upcomingAnnounced) {
     return;
   }
-  speech.speak(session.upcoming.text);
+  if (session.upcoming.spoken) {
+    speech.speak(session.upcoming.text);
+  }
   session.markUpcomingAnnounced();
 }
 

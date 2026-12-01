@@ -1,4 +1,4 @@
-export { Word } from "./word";
+export { Word, type WordOptions } from "./word";
 export {
   CHARS_PER_STANDARD_WORD,
   MS_PER_MINUTE,
@@ -21,3 +21,22 @@ export {
   type LetterStat,
   type LetterStatsSnapshot,
 } from "./letter-stats";
+export {
+  KEYBOARD_LAYOUTS,
+  LAYOUT_IDS,
+  isBaseLetter,
+  isLayoutId,
+  type KeyboardLayout,
+  type KeyboardRows,
+  type LayoutId,
+} from "./keyboard-layout";
+export { Curriculum, Lesson, accentedLettersOf, buildCurricula, type LessonKind } from "./curriculum";
+export { LessonWordPicker, type LessonItem } from "./lesson-word-picker";
+export {
+  LESSON_MIN_ATTEMPTS,
+  LESSON_PASS_ACCURACY,
+  evaluateLesson,
+  type BlockingLetter,
+  type LessonEvaluation,
+} from "./lesson-evaluation";
+export { LearningProgress, type LearningProgressSnapshot } from "./learning-progress";

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { loadShowNext, saveShowNext, type StorageLike } from "./show-next-preference";
+import type { StorageLike } from "./safe-storage";
+import { loadShowNext, saveShowNext } from "./show-next-preference";
 
 function memoryStorage(initial: Record<string, string> = {}): StorageLike & { data: Record<string, string> } {
   const data = { ...initial };

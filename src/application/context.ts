@@ -1,5 +1,12 @@
-import type { PacingPolicy } from "../domain";
-import type { ClockPort, LetterStatsStorePort, SpeechPort, WordSourcePort } from "./ports";
+import type { Curriculum, LayoutId, PacingPolicy } from "../domain";
+import type {
+  ClockPort,
+  LearningProgressPort,
+  LessonWordSourcePort,
+  LetterStatsStorePort,
+  SpeechPort,
+  WordSourcePort,
+} from "./ports";
 import type { SessionStore } from "./session-store";
 
 /** Dependencies shared by every use case. */
@@ -10,4 +17,9 @@ export interface ApplicationContext {
   readonly clock: ClockPort;
   readonly words: WordSourcePort;
   readonly letterStats: LetterStatsStorePort;
+  /** Words of the learning sessions. */
+  readonly lessonWords: LessonWordSourcePort;
+  readonly learningProgress: LearningProgressPort;
+  /** The progression of each layout. */
+  readonly curricula: Readonly<Record<LayoutId, Curriculum>>;
 }

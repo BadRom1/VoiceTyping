@@ -1,5 +1,9 @@
 import type { LetterStatsView, SessionSummary, SessionView } from "../../application";
+import type { LayoutId } from "../../domain";
+import type { AppMode } from "../config/options";
 import { element, percent } from "./format";
+import { DEFAULT_HOME_STATE, LearningHome, type HomeState, type LevelStep } from "./learning-home";
+import { DRILL_NOTE, lessonReminder, lessonResult } from "./learning-messages";
 import { LetterStatsPanel } from "./letter-stats-panel";
 import { renderWpmChart } from "./wpm-chart";
 
@@ -8,6 +12,11 @@ export interface AppViewOptions {
   readonly showNext: boolean;
   readonly onShowNextChange?: (showNext: boolean) => void;
 }
+
+const DICTATION_HINT = "Écoute le mot, tape-le, puis valide avec espace. Échap pour abandonner.";
+const LEARNING_HINT =
+  "Tape ce qui est affiché, puis valide avec espace. Les mots sont dictés, les suites de lettres ne le sont pas. Échap pour abandonner.";
+
 
 type ScreenName = "home" | "typing" | "summary";
 
@@ -42,6 +51,12 @@ export class AppView {
   private readonly scopeButtons: Record<StatsScope, HTMLButtonElement>;
   private readonly homeLetters = new LetterStatsPanel();
   private readonly homeDetails: HTMLDetailsElement;
+  private readonly homeHint: HTMLElement;
+  private readonly learningHome: LearningHome;
+  private readonly lessonReminder: HTMLElement;
+  private readonly drillNote: HTMLElement;
+  private readonly learningStatus: HTMLElement;
+  private readonly lessonResult: HTMLElement;
   private resetLetterStats: () => void = () => {};
   private showNext: boolean;
   private lastView: SessionView | undefined = undefined;
@@ -51,15 +66,28 @@ export class AppView {
   constructor(root: HTMLElement, options: AppViewOptions) {
     this.showNext = options.showNext;
 
+    this.input = element("input", "capture");
+    this.input.type = "text";
+    this.input.setAttribute("aria-label", "Saisie du mot affiché");
+    this.input.setAttribute("autocomplete", "off");
+    this.input.setAttribute("autocapitalize", "off");
+    this.input.setAttribute("autocorrect", "off");
+    this.input.setAttribute("spellcheck", "false");
+
     this.notice = element("p", "notice");
     this.notice.hidden = true;
     this.notice.setAttribute("role", "status");
 
     const home = this.screen("home");
+    this.homeHint = element("p", "hint", DICTATION_HINT);
+    this.learningHome = new LearningHome(this.input);
     home.append(
       element("h1", "title", "VoiceTyping"),
       element("p", "prompt", "Appuie sur Entrée pour commencer"),
-      element("p", "hint", "Écoute le mot, tape-le, puis valide avec espace. Échap pour abandonner."),
+      this.homeHint,
+      this.learningHome.modeChoice,
+      this.learningHome.layoutChoice,
+      this.learningHome.panel,
     );
     this.homeDetails = element("details", "letters-home");
     this.homeDetails.hidden = true;
@@ -82,7 +110,13 @@ export class AppView {
     this.word.setAttribute("aria-live", "off");
     this.upcoming = element("div", "upcoming");
     this.upcoming.hidden = true;
-    typing.append(stats, this.word, this.upcoming);
+    // Both lines keep their place whatever they say, so that the word above does not move.
+    this.drillNote = element("p", "drill-note");
+    this.lessonReminder = element("p", "lesson-reminder");
+    this.learningStatus = element("div", "learning-status");
+    this.learningStatus.hidden = true;
+    this.learningStatus.append(this.drillNote, this.lessonReminder);
+    typing.append(stats, this.word, this.upcoming, this.learningStatus);
 
     const summary = this.screen("summary");
     const results = element("div", "stats results");
@@ -97,8 +131,12 @@ export class AppView {
     this.scopeButtons = { session: this.scopeButton("session"), lifetime: this.scopeButton("lifetime") };
     scope.append(this.scopeButtons.session, this.scopeButtons.lifetime);
     letters.append(element("h3", "letters-title", "Lettres"), scope, this.summaryLetters.element);
+    this.lessonResult = element("p", "lesson-result");
+    this.lessonResult.hidden = true;
+    this.lessonResult.setAttribute("aria-live", "polite");
     summary.append(
       element("h2", "title", "Session terminée"),
+      this.lessonResult,
       results,
       this.chartSlot,
       letters,
@@ -120,21 +158,19 @@ export class AppView {
     });
     toggle.append(checkbox, "afficher le mot à venir");
 
-    this.input = element("input", "capture");
-    this.input.type = "text";
-    this.input.setAttribute("aria-label", "Saisie du mot dicté");
-    this.input.setAttribute("autocomplete", "off");
-    this.input.setAttribute("autocapitalize", "off");
-    this.input.setAttribute("autocorrect", "off");
-    this.input.setAttribute("spellcheck", "false");
-
-    // The input comes before the checkbox, so that Tab goes from the typing to the option.
-    root.replaceChildren(this.notice, home, typing, summary, this.input, toggle);
+    // The input comes first, so that Tab goes from the typing to the controls of the screen being
+    // shown (mode, layout and level on the home screen), then to the option.
+    root.replaceChildren(this.input, this.notice, home, typing, summary, toggle);
     this.show("home");
   }
 
-  /** `lifetimeLetterStats`: the letters of every finished session; without any, the section is hidden. */
-  showHome(lifetimeLetterStats: LetterStatsView = { letters: [], toWorkOn: [] }): void {
+  /**
+   * `lifetimeLetterStats`: the letters of every finished session; without any, the section is hidden.
+   * `state`: the mode and, in learning mode, where the chosen layout stands.
+   */
+  showHome(lifetimeLetterStats: LetterStatsView = { letters: [], toWorkOn: [] }, state: HomeState = DEFAULT_HOME_STATE): void {
+    this.learningHome.update(state);
+    setText(this.homeHint, state.mode === "learn" ? LEARNING_HINT : DICTATION_HINT);
     this.homeLetters.update(lifetimeLetterStats);
     this.homeDetails.hidden = lifetimeLetterStats.letters.length === 0;
     this.show("home");
@@ -143,6 +179,19 @@ export class AppView {
   /** Registers what the « Réinitialiser » button does; asking for a confirmation is up to the handler. */
   onResetLetterStats(handler: () => void): void {
     this.resetLetterStats = handler;
+  }
+
+  onModeChange(handler: (mode: AppMode) => void): void {
+    this.learningHome.onModeChange = handler;
+  }
+
+  onLayoutChange(handler: (layout: LayoutId) => void): void {
+    this.learningHome.onLayoutChange = handler;
+  }
+
+  /** Registers what the « Niveau précédent » and « Niveau suivant » buttons do. */
+  onLevelStep(handler: (step: LevelStep) => void): void {
+    this.learningHome.onLevelStep = handler;
   }
 
   showNotice(text: string): void {
@@ -159,6 +208,7 @@ export class AppView {
     }
     this.renderWord(view);
     this.renderUpcoming(view);
+    this.renderLearning(view);
     setText(this.wpm, String(Math.round(view.liveWpm)));
     setText(this.accuracy, percent(view.accuracy));
     setText(this.progress, `${view.completedCount} / ${view.wordCount}`);
@@ -246,7 +296,17 @@ export class AppView {
     if (this.upcoming.hidden !== hidden) {
       this.upcoming.hidden = hidden;
     }
-    this.upcoming.classList.toggle("announced", !hidden && view.upcomingAnnounced);
+    // Brighter once the voice has said it: a sequence of letters is never said.
+    this.upcoming.classList.toggle("announced", !hidden && view.upcomingAnnounced && view.upcomingWordSpoken !== false);
+  }
+
+  private renderLearning({ learning, currentWordSpoken }: SessionView): void {
+    const hidden = learning === undefined;
+    if (this.learningStatus.hidden !== hidden) {
+      this.learningStatus.hidden = hidden;
+    }
+    setText(this.lessonReminder, learning === undefined ? "" : lessonReminder(learning));
+    setText(this.drillNote, currentWordSpoken ? "" : DRILL_NOTE);
   }
 
   private renderSummary(summary: SessionSummary): void {
@@ -257,6 +317,10 @@ export class AppView {
     this.summaryKey = key;
     setText(this.resultWpm, String(Math.round(summary.averageWpm)));
     setText(this.resultAccuracy, percent(summary.accuracy));
+    const result = lessonResult(summary);
+    setText(this.lessonResult, result ?? "");
+    this.lessonResult.hidden = result === undefined;
+    this.lessonResult.dataset.outcome = summary.learning?.passed === true ? "passed" : "retry";
     this.chartSlot.replaceChildren(renderWpmChart(summary.wpmSeries));
     this.showScope("session");
   }

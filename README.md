@@ -4,6 +4,8 @@ Entraînement à la frappe par **dictée adaptative**, en français, dans le nav
 
 Une voix lit les mots un par un ; tu tapes le mot courant puis tu valides avec espace. Plus tu tapes vite, plus le mot suivant est annoncé tôt dans le mot en cours, et il l'est toujours avant la fin de celui-ci : il faut écouter en avance tout en tapant. En fin de session : vitesse moyenne, précision, courbe de vitesse par mot et statistiques par lettre, cumulées d'une session à l'autre.
 
+Un **mode apprentissage** débloque les lettres peu à peu, en partant des touches sous les index, pour trois dispositions de clavier : QWERTY, AZERTY et Ergo-L.
+
 Application locale, sans serveur ni compte, sans framework UI.
 
 ## Prérequis
@@ -25,7 +27,7 @@ pnpm preview      # sert dist/ en local
 
 `dist/` doit être servi par un serveur HTTP (`pnpm preview` ou n'importe quel serveur statique) : la page ne fonctionne pas ouverte en `file://`. Pour le mode Piper, génère les clips **avant** `pnpm build` : ils sont copiés depuis `public/clips/`.
 
-Clavier : **Entrée** pour commencer ou recommencer, **espace** pour valider un mot, **Échap** pour abandonner. Tab atteint la case « afficher le mot à venir » et les boutons des statistiques ; sur un bouton, Entrée l'actionne au lieu de lancer une session.
+Clavier : **Entrée** pour commencer ou recommencer, **espace** pour valider un mot, **Échap** pour abandonner. Tab atteint le choix du mode, celui de la disposition et les boutons de niveau, puis les boutons des statistiques et la case « afficher le mot à venir » ; sur un bouton, Entrée l'actionne au lieu de lancer une session. Sur un bouton radio ou la case à cocher, Entrée lance la session et les flèches changent le choix.
 
 Pendant la session, le WPM affiché est le WPM glissant brut, mis à jour à chaque validation (0 pendant le premier mot). Le résumé final donne le WPM net.
 
@@ -38,17 +40,55 @@ Chaque frappe est rattachée à la lettre qui était **attendue** à cet endroit
 
 Une session abandonnée avec Échap n'est pas comptée. Le cumul est enregistré dans le navigateur (`localStorage`) : il est propre à ce navigateur et à cette adresse, et rien ne quitte la machine.
 
+## Mode apprentissage
+
+Sur l'écran d'accueil, « Apprentissage » remplace la dictée de mots tirés au hasard par un débloquage progressif des lettres, comme le font keybr et d'autres applications d'apprentissage : les lettres sont débloquées par niveaux, et une session ne fait taper que les lettres déjà débloquées. La disposition du clavier se choisit juste en dessous : **QWERTY**, **AZERTY** ou **Ergo-L** (1.0.0).
+
+**Ordre des lettres.** Il est calculé à partir de la position des doigts sur la grille de la disposition (3 rangées de 10 touches), pas écrit à la main : la rangée de repos d'abord, puis celle du haut, puis celle du bas ; dans chaque rangée, les index, les majeurs, les annulaires, les auriculaires, et enfin la colonne intérieure que les index vont chercher. Chaque niveau apporte une ou deux lettres (une par main) ; les touches qui ne sont pas des lettres sont sautées.
+
+| Disposition | Niveaux 1 à 15                                               |
+| ----------- | ------------------------------------------------------------ |
+| QWERTY      | fj, dk, sl, a, gh, ru, ei, wo, qp, ty, vm, c, x, z, bn       |
+| AZERTY      | fj, dk, sl, qm, gh, ru, ei, zo, ap, ty, v, c, x, w, bn       |
+| Ergo-L      | nr, et, si, au, fl, pm, od, c, qy, wj, vh, g, x, zk, b       |
+
+Le **niveau 16** est le même pour les trois : toutes les lettres accentuées de la liste de mots (é è ê à ç î ô œ…). Elles viennent en dernier parce que leur saisie dépend de la disposition : rangée des chiffres en AZERTY, touche morte ★ en Ergo-L, variante internationale en QWERTY. Le schéma du clavier ne les montre pas.
+
+**Ce qu'on tape.** Tant que les lettres débloquées forment moins de 15 mots de la liste, il n'y a pas assez de vrais mots : la session propose des **suites de lettres** de 2 à 5 lettres (uniquement des suites quand aucun mot n'est possible, moitié suites, moitié mots entre 1 et 14 mots). Ces suites ne sont **pas dictées** — l'écran l'indique sous le mot — alors que les vrais mots le sont comme en dictée. À partir de 15 mots, la session est faite de vrais mots, dont environ 70 % visent une lettre nouvelle du niveau. Ergo-L y arrive bien plus tôt qu'AZERTY ou QWERTY, ses voyelles étant sur la rangée de repos : niveau 3 (24 mots), contre le niveau 7 en AZERTY (53 mots) et en QWERTY (60 mots).
+
+Exception : la liste ne contient aucun mot avec « k » ni « w ». Une lettre nouvelle qu'aucun mot possible ne contient est travaillée sur des suites de lettres, quel que soit le niveau ; sans cela son niveau ne pourrait jamais être réussi. C'est le cas de « w » (QWERTY niveau 8, Ergo-L niveau 10, AZERTY niveau 14) et de « k » (Ergo-L niveau 14).
+
+**Passer au niveau suivant.** Un niveau se valide sur une seule session, terminée (pas abandonnée). Il est réussi si :
+
+- la précision de la session atteint 90 % ;
+- chaque lettre nouvelle a été tapée au moins 5 fois ;
+- chaque lettre nouvelle a au plus une faute, ou une précision d'au moins 90 % : une faute est toujours tolérée, 3 fautes sur 30 essais passent, 2 fautes sur 8 essais bloquent.
+
+Les essais sont comptés comme dans les statistiques par lettre : seules comptent les frappes alignées. Après une lettre oubliée ou en trop, ce qui est tapé ensuite dans le mot ne compte pour aucune lettre tant que la faute n'est pas corrigée — continuer à taper après une faute non corrigée ne donne donc aucun essai. Pour le niveau des accents, toutes les lettres ne peuvent pas apparaître en une session : seules celles qui sont apparues sont jugées (même tolérance), avec au moins 5 essais sur l'ensemble.
+
+Il faut assez de frappes pour cela : avec les 30 mots par défaut, une frappe sans faute donne ses 5 essais à chaque lettre nouvelle dans au moins 97 % des sessions, à tous les niveaux des trois dispositions (un test le vérifie sur la vraie liste). Avec une session raccourcie par `?words=`, ce n'est plus garanti : en dessous de 15 mots, l'accueil prévient que la session est trop courte pour valider un niveau.
+
+L'écran de fin annonce « Niveau k réussi — nouvelles lettres : … » ou dit ce qui manque (« Encore un effort : j 82 % (objectif 90 %), k 3 essais (minimum 5) »). Entrée relance une session au niveau courant.
+
+**Régler le niveau à la main.** Les boutons « Niveau précédent » et « Niveau suivant » de l'accueil déplacent le niveau sans condition : utile pour sauter les lettres déjà connues ou revenir en arrière.
+
+**Ce qui est mémorisé.** Le niveau atteint est enregistré par disposition dans le navigateur (`localStorage`), comme le dernier mode et la dernière disposition choisis. Les statistiques par lettre continuent d'être cumulées, tous modes confondus.
+
 ## Paramètres d'URL
 
-| Paramètre  | Valeurs          | Défaut  | Effet                                                                          |
-| ---------- | ---------------- | ------- | ------------------------------------------------------------------------------ |
-| `speech`   | `synth`, `piper` | `synth` | `synth` : synthèse vocale du navigateur. `piper` : clips pré-générés           |
-| `words`    | entier ≥ 1       | `30`    | Nombre de mots de la session (valeur invalide : 30)                            |
-| `showNext` | `1`, `0`         | —       | État initial de « afficher le mot à venir » ; sinon le dernier choix, mémorisé |
-| `lead`     | entier 0 à 2000  | `450`   | Avance visée de l'annonce, en millisecondes (valeur invalide : 450)            |
-| `debug`    | `1`              | —       | Panneau de latence (voir plus bas)                                             |
+| Paramètre  | Valeurs                     | Défaut  | Effet                                                                           |
+| ---------- | --------------------------- | ------- | ------------------------------------------------------------------------------- |
+| `speech`   | `synth`, `piper`            | `synth` | `synth` : synthèse vocale du navigateur. `piper` : clips pré-générés            |
+| `words`    | entier ≥ 1                  | `30`    | Nombre de mots de la session (valeur invalide : 30)                             |
+| `showNext` | `1`, `0`                    | —       | État initial de « afficher le mot à venir » ; sinon le dernier choix, mémorisé  |
+| `lead`     | entier 0 à 2000             | `450`   | Avance visée de l'annonce, en millisecondes (valeur invalide : 450)             |
+| `debug`    | `1`                         | —       | Panneau de latence (voir plus bas)                                              |
+| `mode`     | `dictation`, `learn`        | —       | Mode à l'ouverture ; sinon le dernier choix, mémorisé (`dictation` au départ)   |
+| `layout`   | `qwerty`, `azerty`, `ergol` | —       | Disposition du mode apprentissage ; sinon le dernier choix (`azerty` au départ) |
 
-Exemple : `http://localhost:5173/?speech=piper&words=50&debug=1`
+Exemples : `http://localhost:5173/?speech=piper&words=50&debug=1`, `http://localhost:5173/?mode=learn&layout=ergol`
+
+`mode` et `layout` ne fixent que l'état de départ : ils ne sont pas enregistrés, et un choix fait ensuite sur la page l'est.
 
 `lead` se règle à l'oreille : plus la valeur est grande, plus le mot suivant est annoncé tôt dans le mot en cours (`?lead=600`), plus elle est petite, plus il l'est tard (`?lead=300`).
 
@@ -122,9 +162,9 @@ env PIPER_VOICE=fr_FR-tom-medium pnpm generate-clips
 
 Architecture hexagonale en trois couches, dans `src/` :
 
-- `domain/` : le métier pur (`Word`, `TypingSession` et son journal de frappes, `PacingPolicy`, `LetterStats`, calculs de WPM). Aucune dépendance.
-- `application/` : les cas d'usage (`StartSession`, `OnKeystroke`, `GetLetterStats`, `ResetLetterStats`) et les quatre **ports** qu'ils attendent de l'extérieur : `SpeechPort` (dire un mot), `ClockPort` (l'heure, pour horodater les frappes), `WordSourcePort` (le mot suivant), `LetterStatsStorePort` (charger et enregistrer le cumul des statistiques par lettre). Ne dépend que du domaine.
-- `infrastructure/` : les adaptateurs. Horloge (`performance.now()`), mots (tirage aléatoire, tampon d'avance), parole (synthèse du navigateur, clips Piper), stockage (`localStorage`), interface DOM, lecture des paramètres d'URL.
+- `domain/` : le métier pur (`Word`, qui sait s'il est dicté ou seulement affiché, `TypingSession` et son journal de frappes, `PacingPolicy`, `LetterStats`, calculs de WPM ; pour l'apprentissage : `KeyboardLayout` et le registre des trois dispositions, `Curriculum` et `Lesson`, `LessonWordPicker` et `drillSequence` (quoi faire taper), `evaluateLesson` (niveau réussi ou non), `LearningProgress`). Aucune dépendance.
+- `application/` : les cas d'usage (`StartSession`, `OnKeystroke`, `GetLetterStats`, `ResetLetterStats`, `GetLearningState`, `SetLearningLevel`) et les six **ports** qu'ils attendent de l'extérieur : `SpeechPort` (dire un mot), `ClockPort` (l'heure, pour horodater les frappes), `WordSourcePort` (le mot suivant), `LetterStatsStorePort` (charger et enregistrer le cumul des statistiques par lettre), `LessonWordSourcePort` (ce qu'une leçon fait taper : un mot dicté ou une suite de lettres non dictée), `LearningProgressPort` (charger et enregistrer le niveau atteint par disposition). Ne dépend que du domaine.
+- `infrastructure/` : les adaptateurs. Horloge (`performance.now()`), mots (tirage aléatoire, tampon d'avance, tirage par leçon qui n'apporte que le hasard et la liste), parole (synthèse du navigateur, clips Piper), stockage (`localStorage`), interface DOM, lecture des paramètres d'URL.
 
 `src/main.ts` est la racine de composition : il choisit les adaptateurs et les branche sur les cas d'usage, rien d'autre.
 
@@ -149,6 +189,17 @@ Architecture hexagonale en trois couches, dans `src/` :
 - **Vitesse par lettre : seuil de 2000 ms.** Le temps d'une lettre est le délai depuis la touche précédente, quelle qu'elle soit : lettre, Backspace, accent ou espace de validation (qui sert de repère sans être une lettre). Seules comptent les frappes correctes, et seulement si ce délai ne dépasse pas 2000 ms : au-delà c'est une pause (hésitation, écoute du mot), pas la vitesse du doigt. La toute première frappe d'une session n'a pas de délai. Conséquence assumée : la première lettre d'un mot inclut le temps de réaction au mot.
 - **Backspace ne rembourse rien**, ici non plus : la frappe fausse reste comptée pour la lettre attendue, et la lettre retapée compte comme un nouvel essai.
 - **Cumul en stockage local, versionné.** Le cumul est un petit objet JSON (`version`, puis quatre compteurs par lettre) sous la clé `voicetyping.letterStats.v1`. Il est lu à chaque affichage de l'accueil et à la fin d'une session ; il est écrit à la fin d'une session (une seule fois) et à la réinitialisation. Contenu illisible ou d'une autre version : le cumul repart de zéro, sans erreur. Une lettre aux compteurs incohérents est écartée seule, les autres sont gardées. Stockage indisponible (navigation privée, quota) : les statistiques de la session s'affichent quand même, seul le cumul n'est pas conservé.
+- **Ordre d'apprentissage dérivé de la grille, pas d'une liste par disposition.** Une disposition n'est qu'une donnée : trois rangées de dix touches. Une fonction pure en tire les groupes de lettres (repos → haut → bas ; index → majeurs → annulaires → auriculaires → colonne intérieure, soit les paires de colonnes 4-7, 3-8, 2-9, 1-10, 5-6). Ajouter une disposition, c'est ajouter trois lignes. Limite assumée : l'ordre suit les doigts, pas la fréquence des lettres en français — d'où des premiers niveaux sans voyelle en AZERTY et en QWERTY.
+- **Suites de lettres tant qu'il y a moins de 15 vrais mots.** Elles sont tirées par une fonction pure du domaine (le hasard est un paramètre) : 2 à 5 lettres débloquées, au moins une nouvelle, jamais trois fois la même de suite.
+- **« Dicté ou non » est porté par le mot.** Un `Word` sait s'il est dicté (`spoken`). Une suite de lettres ne l'est pas : elle n'a pas de clip Piper et la synthèse du navigateur la lirait mal. Les cas d'usage ne la prononcent donc pas (elle est marquée annoncée sans un son), et la vue dit à l'interface si le mot courant et le mot à venir sont dictés. Une suite qui tombe par hasard sur un mot de la liste (« et », « te ») est un mot : elle est dictée. En dictée, tous les mots le sont : rien ne change.
+- **La politique de tirage est dans le domaine.** `LessonWordPicker` décide de ce qu'une leçon fait taper : seuil de 15 mots, parts (70 % de tirages visant une lettre nouvelle, moitié de suites sous le seuil), lettre visée d'abord, suite quand aucun mot ne contient la lettre, jamais deux fois le même tirage d'affilée. Le hasard est un paramètre, ce qui rend le tout testable sans navigateur ; son seul état est un cache de la liste filtrée par leçon. L'adaptateur d'infrastructure n'apporte que la liste JSON, `Math.random`, le souvenir du tirage précédent et le préchargement des clips.
+- **Chaque lettre nouvelle a sa part des tirages.** Sur un niveau de touches, la lettre visée est tirée d'abord, puis un mot qui la contient : les deux lettres d'un niveau sont travaillées autant l'une que l'autre, même si l'une est bien plus rare (« y » à côté de « t »). Si aucun mot possible ne la contient (« k », « w »), c'est une suite de lettres qui la contient. Au niveau des accents, où aucune lettre n'est exigée, le tirage se fait simplement parmi les mots accentués.
+- **Accents au dernier niveau, pour les trois dispositions.** Leur saisie n'est pas une position sur la grille mais dépend de la disposition (rangée des chiffres en AZERTY, touche morte ★ en Ergo-L, variante internationale en QWERTY) : l'application ne cherche pas à les placer. Ce dernier groupe est construit à partir de la liste de mots, pas écrit en dur ; avant lui, 791 des 1000 mots sont possibles.
+- **Critère de passage : 90 %, 5 essais par lettre nouvelle, une faute tolérée.** La session doit atteindre 90 % ; chaque lettre nouvelle doit avoir au moins 5 essais et, soit une faute au plus, soit 90 % de précision. Sans la tolérance, une seule faute sur 5 à 9 essais (80 à 89 %) bloquerait le niveau. Le niveau des accents n'exige pas que chaque lettre apparaisse (5 essais sur l'ensemble du groupe, même tolérance par lettre apparue). Une seule session réussie suffit, et le niveau ne redescend jamais tout seul. Un test relie le tirage à ce critère : sur la vraie liste, une session de 30 mots sans faute donne ses 5 essais à chaque lettre nouvelle dans au moins 97 % des cas, à chaque niveau.
+- **Pourcentages arrondis vers le bas, partout.** Tuiles, précision de session et message de fin de leçon passent par la même fonction : 89,6 % s'écrit « 89 % », jamais « 90 % » à côté d'un objectif de 90 % manqué, et « 100 % » veut dire sans faute. Une lettre peut en revanche afficher moins de 90 % et passer : c'est la faute tolérée.
+- **Niveau réglable à la main.** Le critère est une aide, pas un verrou : deux boutons déplacent le niveau, pour qui connaît déjà sa rangée de repos.
+- **Progression en stockage local, par disposition, versionnée** sous la clé `voicetyping.learning.v1` (`version`, puis un niveau par disposition). Contenu illisible ou d'une autre version : niveau 1, sans erreur ; une entrée invalide est écartée seule. Stockage indisponible : le niveau vit en mémoire le temps de la page, et la fin de session s'affiche dans tous les cas. Le niveau d'une session est fixé à son démarrage : le changer à la main ne touche pas la session en cours. À la réussite, le niveau enregistré est relu avant d'être écrit et n'est jamais abaissé : si un autre onglet l'a monté entre-temps, il reste où il est.
+- **Préchargement des clips en apprentissage.** Le tampon d'avance de la dictée ne sert pas ici, la leçon pouvant changer d'une session à l'autre : en mode `piper`, le clip d'un mot dicté est préchargé au moment où il est tiré, soit un mot entier avant d'être annoncé.
 - **Saisie par évènements `input` et de composition**, pas par `keydown` : indispensable pour les touches mortes (^ ¨) du clavier AZERTY. Seule exception, Backspace est aussi lu sur `keydown`, car le champ de saisie est toujours vide et tous les navigateurs ne signalent pas une suppression sur un champ vide.
 - **Homophones retirés de la liste.** Les mots sont dictés sans contexte : la liste ne garde qu'un représentant par groupe d'homophones (« ou » sans « où », « vers » sans « vert » ni « verre ») et aucun mot à prononciation ambiguë (« fils », « plus »). La table des groupes est dans `src/infrastructure/words/homophones.ts` et un test la fait respecter.
 - **Clips nommés par hash du mot** (12 premiers caractères hexadécimaux du SHA-1) : aucun accent dans les URL, et un fichier ne peut jamais contenir un autre mot que le sien, même si la liste change. Le manifest associe chaque mot à son fichier ; seul un clip qu'il référence, avec la même voix, est conservé à la reprise.

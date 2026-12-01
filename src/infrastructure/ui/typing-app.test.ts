@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createHarness, type Harness } from "../../application/test-fakes";
+import { PacingPolicy, type LayoutId, type LessonItem } from "../../domain";
+import type { AppMode } from "../config/options";
 import { AppView } from "./app-view";
 import { TypingApp } from "./typing-app";
 
@@ -13,6 +15,8 @@ describe("TypingApp", () => {
   let app: TypingApp;
   let confirmations: string[];
   let confirmAnswer: boolean;
+  let savedModes: AppMode[];
+  let savedLayouts: LayoutId[];
 
   const press = (key: string) => document.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
   const type = (text: string) => {
@@ -23,13 +27,19 @@ describe("TypingApp", () => {
   const screen = () => root.querySelector<HTMLElement>(".screen:not([hidden])")?.dataset.screen;
   const wordText = () => Array.from(root.querySelectorAll(".word .char"), (node) => node.textContent).join("");
 
-  function start(wordCount = 2): void {
+  function start(wordCount = 2, mode: AppMode = "dictation", layout: LayoutId = "azerty"): void {
     app = new TypingApp({
       view,
       startSession: harness.startSession,
       onKeystroke: harness.onKeystroke,
       getLetterStats: harness.getLetterStats,
       resetLetterStats: harness.resetLetterStats,
+      getLearningState: harness.getLearningState,
+      setLearningLevel: harness.setLearningLevel,
+      mode,
+      layout,
+      onModeChange: (changed) => savedModes.push(changed),
+      onLayoutChange: (changed) => savedLayouts.push(changed),
       confirm: (message) => {
         confirmations.push(message);
         return confirmAnswer;
@@ -56,6 +66,8 @@ describe("TypingApp", () => {
     cancels = 0;
     confirmations = [];
     confirmAnswer = true;
+    savedModes = [];
+    savedLayouts = [];
   });
 
   afterEach(() => {
@@ -494,6 +506,278 @@ describe("TypingApp", () => {
       resetButton().click();
       expect(confirmations).toEqual([]);
       expect(harness.letterStatsStore.saved).toEqual([]);
+    });
+  });
+
+  describe("learning mode", () => {
+    /** AZERTY level 1 (f, j): two flawless sequences give 5 attempts to each letter. */
+    const PASSING = ["fjfjf", "jfjfj"];
+    const learningHarness = (lessonScript: readonly (string | LessonItem)[] = PASSING) =>
+      createHarness(["le", "été", "cœur"], new PacingPolicy(), lessonScript);
+    const radio = (name: "mode" | "layout", value: string) =>
+      root.querySelector<HTMLInputElement>(`input[type="radio"][name="${name}"][value="${value}"]`) as HTMLInputElement;
+    const choose = (name: "mode" | "layout", value: string) => {
+      const target = radio(name, value);
+      target.focus();
+      target.checked = true;
+      target.dispatchEvent(new Event("change", { bubbles: true }));
+    };
+    const panel = () => root.querySelector<HTMLElement>(".learning-home") as HTMLElement;
+    const levelLabel = () => root.querySelector(".level-label")?.textContent;
+    const stepButton = (step: -1 | 1) =>
+      root.querySelector<HTMLButtonElement>(`.level-step[data-step="${step}"]`) as HTMLButtonElement;
+    const keysIn = (state: string) => Array.from(root.querySelectorAll(`.key[data-state="${state}"]`), (node) => node.textContent);
+    const enterOn = (target: Element) => {
+      const event = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+      target.dispatchEvent(event);
+      return event;
+    };
+    const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+    beforeEach(() => {
+      harness = learningHarness();
+    });
+
+    it("opens in dictation by default, without anything of the learning mode but the choice of mode", () => {
+      start();
+      expect(radio("mode", "dictation").checked).toBe(true);
+      expect(radio("mode", "learn").checked).toBe(false);
+      expect(panel().hidden).toBe(true);
+      expect((root.querySelector(".layout-choice") as HTMLElement).hidden).toBe(true);
+      expect(harness.learningStore.loads).toBe(0);
+    });
+
+    it("keeps the dictation as it was: Enter starts a session of plain words", () => {
+      start();
+      press("Enter");
+      expect(wordText()).toBe("le");
+      expect(harness.lessonSource.calls).toBe(0);
+      expect((root.querySelector(".learning-status") as HTMLElement).hidden).toBe(true);
+      type("le été ");
+      expect(screen()).toBe("summary");
+      expect((root.querySelector(".lesson-result") as HTMLElement).hidden).toBe(true);
+      expect(harness.learningStore.saved).toEqual([]);
+    });
+
+    it("opens in the learning mode with the stored level of the layout", () => {
+      harness.learningStore.data = { version: 1, levels: { azerty: 3 } };
+      start(2, "learn", "azerty");
+      expect(radio("mode", "learn").checked).toBe(true);
+      expect(radio("layout", "azerty").checked).toBe(true);
+      expect(panel().hidden).toBe(false);
+      expect(levelLabel()).toBe("Niveau 3 / 16");
+      expect(keysIn("new")).toEqual(["s", "l"]);
+      expect(keysIn("unlocked")).toEqual(["d", "f", "j", "k"]);
+      expect(document.activeElement).toBe(view.input);
+    });
+
+    it("switches to the learning mode from the radio, remembers it, and leaves the focus on the radio", () => {
+      start();
+      choose("mode", "learn");
+      expect(savedModes).toEqual(["learn"]);
+      expect(panel().hidden).toBe(false);
+      expect(levelLabel()).toBe("Niveau 1 / 16");
+      expect(screen()).toBe("home");
+      expect(unlocks).toBe(0);
+      expect(document.activeElement).toBe(radio("mode", "learn"));
+      choose("mode", "dictation");
+      expect(savedModes).toEqual(["learn", "dictation"]);
+      expect(panel().hidden).toBe(true);
+    });
+
+    it("switches layout from the radio, remembers it and shows the level of that layout", () => {
+      harness.learningStore.data = { version: 1, levels: { ergol: 2 } };
+      start(2, "learn", "azerty");
+      choose("layout", "ergol");
+      expect(savedLayouts).toEqual(["ergol"]);
+      expect(levelLabel()).toBe("Niveau 2 / 16");
+      expect(keysIn("new")).toEqual(["e", "t"]);
+      expect(screen()).toBe("home");
+      expect(document.activeElement).toBe(radio("layout", "ergol"));
+    });
+
+    it("does nothing else when an arrow key is pressed on a radio", () => {
+      start(2, "learn");
+      radio("mode", "learn").focus();
+      for (const key of ["ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight"]) {
+        const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+        radio("mode", "learn").dispatchEvent(event);
+        expect(event.defaultPrevented).toBe(false);
+      }
+      expect(screen()).toBe("home");
+      expect(unlocks).toBe(0);
+      expect(document.activeElement).toBe(radio("mode", "learn"));
+    });
+
+    it("starts a learning session with Enter from a radio, like from the checkbox", () => {
+      start(2, "learn");
+      radio("layout", "azerty").focus();
+      expect(enterOn(radio("layout", "azerty")).defaultPrevented).toBe(true);
+      expect(screen()).toBe("typing");
+      expect(wordText()).toBe("fjfjf");
+      expect(document.activeElement).toBe(view.input);
+    });
+
+    it("leaves the focus on a radio clicked with the pointer, and on one reached with the keyboard", async () => {
+      start(2, "learn");
+      const target = radio("layout", "qwerty");
+      target.focus();
+      target.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+      await tick();
+      expect(document.activeElement).toBe(target);
+    });
+
+    it("starts the session on the layout chosen on the home screen", () => {
+      harness = learningHarness(["nrnr", "rnrn"]);
+      start(2, "learn", "azerty");
+      choose("layout", "ergol");
+      press("Enter");
+      expect(harness.lessonSource.lessons[0]).toBe(harness.curricula.ergol.lesson(1));
+      expect(root.querySelector(".lesson-reminder")?.textContent).toBe("Niveau 1 / 16 · nouvelles lettres : n r");
+    });
+
+    it("sets the level by hand with the step buttons, without starting a session", () => {
+      start(2, "learn");
+      expect(stepButton(-1).disabled).toBe(true);
+      stepButton(1).focus();
+      expect(enterOn(stepButton(1)).defaultPrevented).toBe(false);
+      expect(screen()).toBe("home");
+      stepButton(1).click();
+      stepButton(1).click();
+      expect(levelLabel()).toBe("Niveau 3 / 16");
+      expect(harness.learningStore.saved.at(-1)).toEqual({ version: 1, levels: { azerty: 3 } });
+      expect(stepButton(-1).disabled).toBe(false);
+      expect(document.activeElement).toBe(stepButton(1));
+      stepButton(-1).click();
+      expect(levelLabel()).toBe("Niveau 2 / 16");
+      expect(unlocks).toBe(0);
+    });
+
+    it("moves the focus off a step button that gets disabled, so that the keyboard keeps working", () => {
+      harness.learningStore.data = { version: 1, levels: { azerty: 2 } };
+      start(2, "learn");
+      stepButton(-1).focus();
+      stepButton(-1).click();
+      expect(levelLabel()).toBe("Niveau 1 / 16");
+      expect(stepButton(-1).disabled).toBe(true);
+      expect(document.activeElement).toBe(stepButton(1));
+    });
+
+    it("gives the keyboard back to the input after a pointer click on a step button, so that Enter starts", () => {
+      start(2, "learn");
+      stepButton(1).focus();
+      stepButton(1).dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+      expect(levelLabel()).toBe("Niveau 2 / 16");
+      expect(document.activeElement).toBe(view.input);
+    });
+
+    it("keeps every control of the home screen reachable with Tab, after the input", () => {
+      start(2, "learn");
+      const controls = Array.from(
+        root.querySelectorAll<HTMLElement>('[data-screen="home"] input, [data-screen="home"] button:not(:disabled)'),
+      ).filter((control) => control.closest("[hidden]") === null);
+      expect(controls.length).toBe(2 + 3 + 1);
+      for (const control of controls) {
+        expect(control.tabIndex).toBe(0);
+        expect(view.input.compareDocumentPosition(control) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      }
+    });
+
+    it("says during the session which level is practised, and when the word is a sequence of letters", () => {
+      harness = learningHarness([{ text: "fjfjf", spoken: false }, "le"]);
+      start(2, "learn");
+      press("Enter");
+      expect((root.querySelector(".learning-status") as HTMLElement).hidden).toBe(false);
+      expect(root.querySelector(".lesson-reminder")?.textContent).toBe("Niveau 1 / 16 · nouvelles lettres : f j");
+      expect(root.querySelector(".drill-note")?.textContent).toBe("suite de lettres (non dictée)");
+      type("fjfjf ");
+      expect(wordText()).toBe("le");
+      expect(root.querySelector(".drill-note")?.textContent).toBe("");
+    });
+
+    it("stays silent on a sequence of letters and speaks the real words", () => {
+      harness = learningHarness([{ text: "fjfjf", spoken: false }, "le"]);
+      start(2, "learn");
+      press("Enter");
+      expect(harness.speech.spoken).toEqual([]);
+      type("fjfjf ");
+      expect(harness.speech.spoken).toEqual(["le"]);
+    });
+
+    it("warns on the home screen when the session is too short to pass a level", () => {
+      start(2, "learn");
+      expect((root.querySelector(".lesson-short") as HTMLElement).hidden).toBe(false);
+      app.stop();
+      start(30, "learn");
+      expect((root.querySelector(".lesson-short") as HTMLElement).hidden).toBe(true);
+    });
+
+    it("keeps the hidden input focused while typing a lesson", () => {
+      start(2, "learn");
+      radio("mode", "learn").focus();
+      press("Enter");
+      type("fj");
+      expect(document.activeElement).toBe(view.input);
+    });
+
+    it("announces a passed level on the summary and restarts on the new level with Enter", () => {
+      harness = learningHarness([...PASSING, "dkdk", "kdkd"]);
+      start(2, "learn");
+      press("Enter");
+      type("fjfjf jfjfj ");
+      expect(screen()).toBe("summary");
+      const result = root.querySelector(".lesson-result") as HTMLElement;
+      expect(result.hidden).toBe(false);
+      expect(result.textContent).toBe("Niveau 1 réussi — nouvelles lettres : d k");
+      expect(root.querySelector('[data-screen="summary"]')?.textContent).toContain("Entrée pour recommencer");
+      press("Enter");
+      expect(screen()).toBe("typing");
+      expect(wordText()).toBe("dkdk");
+      expect(root.querySelector(".lesson-reminder")?.textContent).toBe("Niveau 2 / 16 · nouvelles lettres : d k");
+    });
+
+    it("says what is missing when the level is not passed, and restarts on the same level", () => {
+      harness = learningHarness(["fff", "jjfff", "ff", "fj", "jf", "ff"]);
+      start(3, "learn");
+      press("Enter");
+      type("ffx jjfff fx ");
+      expect(root.querySelector(".lesson-result")?.textContent).toBe(
+        "Encore un effort : précision 69\u00a0% (objectif 90\u00a0%), f 75\u00a0% (objectif 90\u00a0%), j 2 essais (minimum 5)",
+      );
+      press("Enter");
+      expect(root.querySelector(".lesson-reminder")?.textContent).toBe("Niveau 1 / 16 · nouvelles lettres : f j");
+    });
+
+    it("shows the new level on the home screen after Escape from the summary", () => {
+      start(2, "learn");
+      press("Enter");
+      type("fjfjf jfjfj ");
+      press("Escape");
+      expect(screen()).toBe("home");
+      expect(levelLabel()).toBe("Niveau 2 / 16");
+      expect(document.activeElement).toBe(view.input);
+    });
+
+    it("abandons a lesson with Escape without touching the level", () => {
+      start(2, "learn");
+      press("Enter");
+      type("fjfjf jfjf");
+      press("Escape");
+      expect(screen()).toBe("home");
+      expect(levelLabel()).toBe("Niveau 1 / 16");
+      expect(harness.learningStore.saved).toEqual([]);
+      expect(document.activeElement).toBe(view.input);
+    });
+
+    it("ignores the mode, layout and level controls once stopped", () => {
+      start(2, "learn");
+      app.stop();
+      stepButton(1).click();
+      choose("mode", "dictation");
+      choose("layout", "ergol");
+      expect(harness.learningStore.saved).toEqual([]);
+      expect(savedModes).toEqual([]);
+      expect(savedLayouts).toEqual([]);
     });
   });
 });

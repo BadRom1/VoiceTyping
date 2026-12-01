@@ -1,25 +1,31 @@
 // Composition root: wiring only.
 import {
+  GetLearningState,
   GetLetterStats,
   OnKeystroke,
   ResetLetterStats,
   SessionStore,
+  SetLearningLevel,
   StartSession,
   type ApplicationContext,
 } from "./application";
-import { PacingPolicy } from "./domain";
+import { PacingPolicy, accentedLettersOf, buildCurricula } from "./domain";
 import { PerformanceClock } from "./infrastructure/clock/performance-clock";
 import { parseOptions } from "./infrastructure/config/options";
 import { createSpeech } from "./infrastructure/speech/create-speech";
 import { LatencyStats } from "./infrastructure/speech/latency";
+import { LocalStorageLearningProgressStore } from "./infrastructure/storage/local-storage-learning-progress-store";
 import { LocalStorageLetterStatsStore } from "./infrastructure/storage/local-storage-letter-stats-store";
 import { SpeechSynthesisAdapter } from "./infrastructure/speech/speech-synthesis-adapter";
 import { AppView } from "./infrastructure/ui/app-view";
 import { showBootError } from "./infrastructure/ui/boot-error";
 import { DebugPanel } from "./infrastructure/ui/debug-panel";
-import { browserStorage, loadShowNext, saveShowNext } from "./infrastructure/ui/show-next-preference";
+import { loadLayout, loadMode, saveLayout, saveMode } from "./infrastructure/ui/learning-preference";
+import { browserStorage } from "./infrastructure/ui/safe-storage";
+import { loadShowNext, saveShowNext } from "./infrastructure/ui/show-next-preference";
 import "./infrastructure/ui/styles.css";
 import { TypingApp } from "./infrastructure/ui/typing-app";
+import { LessonWordSource } from "./infrastructure/words/lesson-word-source";
 import { LookaheadWordSource } from "./infrastructure/words/lookahead-word-source";
 import wordList from "./infrastructure/words/mots.json";
 import { RandomWordSource } from "./infrastructure/words/random-word-source";
@@ -54,6 +60,9 @@ async function bootstrap(root: HTMLElement): Promise<void> {
     clock,
     words,
     letterStats: new LocalStorageLetterStatsStore(storage),
+    lessonWords: new LessonWordSource(wordList, speech.preload === undefined ? {} : { onDrawn: speech.preload }),
+    learningProgress: new LocalStorageLearningProgressStore(storage),
+    curricula: buildCurricula(accentedLettersOf(wordList)),
   };
 
   const view = new AppView(root, {
@@ -80,6 +89,12 @@ async function bootstrap(root: HTMLElement): Promise<void> {
     onKeystroke: new OnKeystroke(context),
     getLetterStats: new GetLetterStats(context),
     resetLetterStats: new ResetLetterStats(context),
+    getLearningState: new GetLearningState(context),
+    setLearningLevel: new SetLearningLevel(context),
+    mode: loadMode(storage, options.mode),
+    layout: loadLayout(storage, options.layout),
+    onModeChange: (mode) => saveMode(storage, mode),
+    onLayoutChange: (layout) => saveLayout(storage, layout),
     confirm: (message) => window.confirm(message),
     wordCount: options.words,
     unlock: () => speech.adapter.unlock(),

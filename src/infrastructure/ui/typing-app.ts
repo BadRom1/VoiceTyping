@@ -1,5 +1,8 @@
-import type { LetterStatsView, SessionView, StartSessionRequest } from "../../application";
+import type { LearningStateView, LetterStatsView, SessionView, StartSessionRequest } from "../../application";
+import type { LayoutId } from "../../domain";
+import type { AppMode } from "../config/options";
 import type { AppView } from "./app-view";
+import type { LevelStep } from "./learning-home";
 import { InputTranslator } from "./input-translator";
 
 export interface TypingAppDeps {
@@ -8,6 +11,16 @@ export interface TypingAppDeps {
   readonly onKeystroke: { execute(key: string): SessionView | undefined };
   readonly getLetterStats: { execute(): LetterStatsView };
   readonly resetLetterStats: { execute(): void };
+  readonly getLearningState: { execute(layout: LayoutId): LearningStateView };
+  readonly setLearningLevel: { execute(layout: LayoutId, level: number): LearningStateView };
+  /** Mode the page opens in. */
+  readonly mode: AppMode;
+  /** Keyboard layout the learning mode opens with. */
+  readonly layout: LayoutId;
+  /** Called when the user picks another mode, to remember it. */
+  readonly onModeChange?: (mode: AppMode) => void;
+  /** Called when the user picks another layout, to remember it. */
+  readonly onLayoutChange?: (layout: LayoutId) => void;
   /** Asks the user to confirm; `window.confirm` in the browser. */
   readonly confirm: (message: string) => boolean;
   readonly wordCount: number;
@@ -36,11 +49,15 @@ type State = "home" | "typing" | "finished";
 export class TypingApp {
   private readonly deps: TypingAppDeps;
   private state: State = "home";
+  private mode: AppMode;
+  private layout: LayoutId;
   private readonly abort = new AbortController();
   private translator: InputTranslator | undefined = undefined;
 
   constructor(deps: TypingAppDeps) {
     this.deps = deps;
+    this.mode = deps.mode;
+    this.layout = deps.layout;
   }
 
   start(): void {
@@ -55,6 +72,9 @@ export class TypingApp {
     document.addEventListener("change", () => this.onOptionChange(), options);
     input.addEventListener("blur", () => setTimeout(() => this.onFocusLost(), 0), options);
     view.onResetLetterStats(() => this.resetLetterStats());
+    view.onModeChange((mode) => this.changeMode(mode));
+    view.onLayoutChange((layout) => this.changeLayout(layout));
+    view.onLevelStep((step) => this.stepLevel(step));
     this.showHome();
     input.focus();
   }
@@ -121,7 +141,8 @@ export class TypingApp {
     cancelSpeech();
     view.input.focus();
     this.state = "typing";
-    this.show(startSession.execute({ wordCount }));
+    const learning = this.mode === "learn" ? { layout: this.layout } : undefined;
+    this.show(startSession.execute({ wordCount, ...(learning !== undefined && { learning }) }));
   }
 
   /** No use case needed: the session is simply left alone, and replaced by the next one. */
@@ -134,7 +155,42 @@ export class TypingApp {
   }
 
   private showHome(): void {
-    this.deps.view.showHome(this.deps.getLetterStats.execute());
+    const { view, getLetterStats, getLearningState, wordCount } = this.deps;
+    const { mode, layout } = this;
+    const learning = mode === "learn" ? getLearningState.execute(layout) : undefined;
+    view.showHome(getLetterStats.execute(), { mode, layout, wordCount, ...(learning !== undefined && { learning }) });
+  }
+
+  /** The mode, the layout and the level are only offered on the home screen; the focus stays where it is. */
+  private canChangeLearning(): boolean {
+    return !this.abort.signal.aborted && this.state === "home";
+  }
+
+  private changeMode(mode: AppMode): void {
+    if (!this.canChangeLearning()) {
+      return;
+    }
+    this.mode = mode;
+    this.deps.onModeChange?.(mode);
+    this.showHome();
+  }
+
+  private changeLayout(layout: LayoutId): void {
+    if (!this.canChangeLearning()) {
+      return;
+    }
+    this.layout = layout;
+    this.deps.onLayoutChange?.(layout);
+    this.showHome();
+  }
+
+  private stepLevel(step: LevelStep): void {
+    if (!this.canChangeLearning()) {
+      return;
+    }
+    const { getLearningState, setLearningLevel } = this.deps;
+    setLearningLevel.execute(this.layout, getLearningState.execute(this.layout).level + step);
+    this.showHome();
   }
 
   private resetLetterStats(): void {

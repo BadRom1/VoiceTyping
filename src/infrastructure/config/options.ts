@@ -1,6 +1,17 @@
-import { DEFAULT_WORD_COUNT } from "../../domain";
+import { DEFAULT_WORD_COUNT, isLayoutId, type LayoutId } from "../../domain";
 
 export type SpeechMode = "synth" | "piper";
+
+/** `dictation`: random words of the list. `learn`: the letters are unlocked level after level. */
+export type AppMode = "dictation" | "learn";
+
+/** What the page opens with when neither the URL nor a stored choice says otherwise. */
+export const DEFAULT_MODE: AppMode = "dictation";
+export const DEFAULT_LAYOUT: LayoutId = "azerty";
+
+export function isAppMode(value: unknown): value is AppMode {
+  return value === "learn" || value === "dictation";
+}
 
 export interface AppOptions {
   readonly speech: SpeechMode;
@@ -10,6 +21,10 @@ export interface AppOptions {
   readonly words: number;
   /** Announce lead in milliseconds; undefined leaves the default of the pacing policy. */
   readonly lead: number | undefined;
+  /** Undefined when the URL does not say: the stored preference then applies. */
+  readonly mode: AppMode | undefined;
+  /** Keyboard layout of the learning mode; undefined when the URL does not say, as for `mode`. */
+  readonly layout: LayoutId | undefined;
 }
 
 /** Reads the application options from a URL query string such as `?speech=piper&words=50`. */
@@ -21,7 +36,17 @@ export function parseOptions(search: string): AppOptions {
     showNext: parseFlag(params.get("showNext")),
     words: parseWordCount(params.get("words")),
     lead: parseLead(params.get("lead")),
+    mode: parseMode(params.get("mode")),
+    layout: parseLayout(params.get("layout")),
   };
+}
+
+function parseMode(value: string | null): AppMode | undefined {
+  return isAppMode(value) ? value : undefined;
+}
+
+function parseLayout(value: string | null): LayoutId | undefined {
+  return isLayoutId(value) ? value : undefined;
 }
 
 function parseFlag(value: string | null): boolean | undefined {

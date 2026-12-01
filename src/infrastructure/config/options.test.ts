@@ -9,16 +9,20 @@ describe("parseOptions", () => {
       showNext: undefined,
       words: 30,
       lead: undefined,
+      mode: undefined,
+      layout: undefined,
     });
   });
 
   it("reads every parameter", () => {
-    expect(parseOptions("?speech=piper&debug=1&showNext=1&words=50&lead=300")).toEqual({
+    expect(parseOptions("?speech=piper&debug=1&showNext=1&words=50&lead=300&mode=learn&layout=ergol")).toEqual({
       speech: "piper",
       debug: true,
       showNext: true,
       words: 50,
       lead: 300,
+      mode: "learn",
+      layout: "ergol",
     });
   });
 
@@ -74,4 +78,29 @@ describe("parseOptions", () => {
       expect(parseOptions(`?lead=${encodeURIComponent(value)}`).lead).toBeUndefined();
     },
   );
+
+  it.each([
+    ["learn", "learn"],
+    ["dictation", "dictation"],
+  ])("reads mode=%s", (value, expected) => {
+    expect(parseOptions(`?mode=${value}`).mode).toBe(expected);
+  });
+
+  it.each(["", "LEARN", "learning", "apprentissage", "1", "learn "])("leaves the mode unset for mode=%j", (value) => {
+    expect(parseOptions(`?mode=${encodeURIComponent(value)}`).mode).toBeUndefined();
+  });
+
+  it.each(["qwerty", "azerty", "ergol"])("reads layout=%s", (value) => {
+    expect(parseOptions(`?layout=${value}`).layout).toBe(value);
+  });
+
+  it.each(["", "AZERTY", "ergo-l", "bepo", "toString", "azerty "])("leaves the layout unset for layout=%j", (value) => {
+    expect(parseOptions(`?layout=${encodeURIComponent(value)}`).layout).toBeUndefined();
+  });
+
+  it("leaves the mode and the layout unset when the URL does not say", () => {
+    const options = parseOptions("?speech=piper");
+    expect(options.mode).toBeUndefined();
+    expect(options.layout).toBeUndefined();
+  });
 });

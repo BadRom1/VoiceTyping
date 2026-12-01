@@ -55,4 +55,17 @@ describe("Word", () => {
     expect(word.matches("étés")).toBe(false);
     expect(word.matches("Été")).toBe(false);
   });
+
+  it("is spoken unless told otherwise", () => {
+    expect(Word.of("chat").spoken).toBe(true);
+    expect(Word.of("chat", {}).spoken).toBe(true);
+    expect(Word.of("chat", { spoken: true }).spoken).toBe(true);
+  });
+
+  it("can be a sequence of letters that is shown without being spoken", () => {
+    const drill = Word.of("fjfj", { spoken: false });
+    expect(drill.spoken).toBe(false);
+    expect(drill.text).toBe("fjfj");
+    expect(drill.matches("fjfj")).toBe(true);
+  });
 });

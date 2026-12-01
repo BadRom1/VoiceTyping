@@ -1,9 +1,27 @@
-import { PacingPolicy, type LetterStatsSnapshot } from "../domain";
+import {
+  PacingPolicy,
+  buildCurricula,
+  type Curriculum,
+  type LayoutId,
+  type LearningProgressSnapshot,
+  type Lesson,
+  type LessonItem,
+  type LetterStatsSnapshot,
+} from "../domain";
 import type { ApplicationContext } from "./context";
+import { GetLearningState } from "./get-learning-state";
 import { GetLetterStats } from "./get-letter-stats";
 import { OnKeystroke } from "./on-keystroke";
-import type { ClockPort, LetterStatsStorePort, SpeechPort, WordSourcePort } from "./ports";
+import type {
+  ClockPort,
+  LearningProgressPort,
+  LessonWordSourcePort,
+  LetterStatsStorePort,
+  SpeechPort,
+  WordSourcePort,
+} from "./ports";
 import { ResetLetterStats } from "./reset-letter-stats";
+import { SetLearningLevel } from "./set-learning-level";
 import { SessionStore } from "./session-store";
 import { toSessionView, type SessionView } from "./session-view";
 import { StartSession } from "./start-session";
@@ -72,7 +90,61 @@ export class InMemoryLetterStatsStore implements LetterStatsStorePort {
   }
 }
 
+/** Hands out its script whatever the lesson, and remembers the lesson of each call. A plain string is a spoken word. */
+export class ScriptedLessonWordSource implements LessonWordSourcePort {
+  readonly lessons: Lesson[] = [];
+  /** When set, the call with this zero-based index throws once instead of returning a word. */
+  failOnCall: number | undefined = undefined;
+  private readonly script: readonly (string | LessonItem)[];
+
+  constructor(script: readonly (string | LessonItem)[]) {
+    this.script = script;
+  }
+
+  get calls(): number {
+    return this.lessons.length;
+  }
+
+  next(lesson: Lesson): LessonItem {
+    if (this.failOnCall === this.calls) {
+      this.failOnCall = undefined;
+      throw new Error("The lesson word source is unavailable");
+    }
+    const word = this.script[this.calls];
+    if (word === undefined) {
+      throw new Error(`The scripted lesson word source ran out after ${this.calls} words`);
+    }
+    this.lessons.push(lesson);
+    return typeof word === "string" ? { text: word, spoken: true } : word;
+  }
+}
+
+export class InMemoryLearningProgressStore implements LearningProgressPort {
+  /** What `load` returns; replaced by every save. */
+  data: unknown = undefined;
+  loads = 0;
+  readonly saved: LearningProgressSnapshot[] = [];
+
+  load(): unknown {
+    this.loads += 1;
+    return this.data;
+  }
+
+  save(snapshot: LearningProgressSnapshot): void {
+    this.saved.push(snapshot);
+    this.data = snapshot;
+  }
+}
+
+/** The accented letters of the curricula of the harness. */
+export const HARNESS_ACCENTS: readonly string[] = ["à", "é", "è", "œ"];
+
 export interface Harness {
+  readonly lessonSource: ScriptedLessonWordSource;
+  readonly learningStore: InMemoryLearningProgressStore;
+  readonly curricula: Readonly<Record<LayoutId, Curriculum>>;
+  readonly getLearningState: GetLearningState;
+  readonly setLearningLevel: SetLearningLevel;
   readonly clock: FakeClock;
   readonly speech: SpeechSpy;
   readonly source: ScriptedWordSource;
@@ -88,15 +160,37 @@ export interface Harness {
   press(text: string): SessionView | undefined;
 }
 
-export function createHarness(script: readonly string[], policy: PacingPolicy = new PacingPolicy()): Harness {
+export function createHarness(
+  script: readonly string[],
+  policy: PacingPolicy = new PacingPolicy(),
+  lessonScript: readonly (string | LessonItem)[] = [],
+): Harness {
   const clock = new FakeClock();
   const speech = new SpeechSpy();
   const source = new ScriptedWordSource(script);
   const store = new SessionStore();
   const letterStatsStore = new InMemoryLetterStatsStore();
-  const context: ApplicationContext = { store, policy, speech, clock, words: source, letterStats: letterStatsStore };
+  const lessonSource = new ScriptedLessonWordSource(lessonScript);
+  const learningStore = new InMemoryLearningProgressStore();
+  const curricula = buildCurricula(HARNESS_ACCENTS);
+  const context: ApplicationContext = {
+    store,
+    policy,
+    speech,
+    clock,
+    words: source,
+    letterStats: letterStatsStore,
+    lessonWords: lessonSource,
+    learningProgress: learningStore,
+    curricula,
+  };
   const onKeystroke = new OnKeystroke(context);
   return {
+    lessonSource,
+    learningStore,
+    curricula,
+    getLearningState: new GetLearningState(context),
+    setLearningLevel: new SetLearningLevel(context),
     clock,
     speech,
     source,
