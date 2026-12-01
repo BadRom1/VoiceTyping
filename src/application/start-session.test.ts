@@ -81,29 +81,29 @@ describe("StartSession", () => {
 
 describe("StartSession — failures leave everything untouched", () => {
   it.each([0, -3, 2.5, Number.NaN])("rejects a word count of %s without drawing any word", (wordCount) => {
-    const { startSession, source, speech, tick } = createHarness(["chat", "chien"]);
+    const { startSession, source, speech, view } = createHarness(["chat", "chien"]);
     expect(() => startSession.execute({ wordCount })).toThrow(RangeError);
     expect(source.calls).toBe(0);
     expect(speech.spoken).toEqual([]);
-    expect(tick.execute()).toBeUndefined();
+    expect(view()).toBeUndefined();
   });
 
   it("speaks nothing and keeps the session in progress when the second draw fails", () => {
-    const { startSession, press, tick, source, speech } = createHarness(["chat", "chien", "loup", "lynx"]);
+    const { startSession, press, view, source, speech } = createHarness(["chat", "chien", "loup", "lynx"]);
     startSession.execute({ wordCount: 2 });
     const before = press("c");
     source.failOnCall = 3;
 
     expect(() => startSession.execute({ wordCount: 2 })).toThrow("The word source is unavailable");
     expect(speech.spoken).toEqual(["chat"]);
-    expect(tick.execute()).toEqual(before);
+    expect(view()).toEqual(before);
   });
 
   it("speaks nothing when the source returns an invalid upcoming word", () => {
-    const { startSession, speech, tick } = createHarness(["chat", "deux mots"]);
+    const { startSession, speech, view } = createHarness(["chat", "deux mots"]);
     expect(() => startSession.execute({ wordCount: 2 })).toThrow(RangeError);
     expect(speech.spoken).toEqual([]);
-    expect(tick.execute()).toBeUndefined();
+    expect(view()).toBeUndefined();
   });
 
   it("restarts cleanly when the upcoming word was already announced", () => {

@@ -36,7 +36,7 @@ export class OnKeystroke {
         session.backspace();
       } else {
         session.type(key, now);
-        announceUpcomingIfDue(active, speech, now);
+        announceUpcomingIfDue(active, speech);
       }
     }
     return toSessionView(active, policy);
@@ -52,7 +52,7 @@ export class OnKeystroke {
     const wordsLeftAfterThisOne = session.wordCount - session.completedCount - 1;
     const followingWord = wordsLeftAfterThisOne >= 2 ? Word.of(words.next()) : undefined;
 
-    // Safety net: a word cut short may be validated before either announce trigger has fired.
+    // Safety net: a word cut short may be validated before its announce threshold is reached.
     announceUpcoming(active, speech);
     session.validate(now);
     const nextWord = session.currentWord;
@@ -63,6 +63,6 @@ export class OnKeystroke {
       session.setUpcoming(followingWord);
     }
     active.decision = policy.decide(nextWord, session.history);
-    announceUpcomingIfDue(active, speech, now);
+    announceUpcomingIfDue(active, speech);
   }
 }

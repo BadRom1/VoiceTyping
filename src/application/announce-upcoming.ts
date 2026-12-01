@@ -11,17 +11,11 @@ export function announceUpcoming({ session }: ActiveSession, speech: SpeechPort)
 }
 
 /**
- * Announces the upcoming word when either trigger of the pacing decision has fired: enough of the
- * current word is typed (always the case for a one-letter word), or its announce delay has elapsed.
- * The delay only runs once the current word has started, i.e. not before the very first keystroke
- * of the session.
+ * Announces the upcoming word once enough of the current word is typed, as set by the pacing
+ * decision. Progress in the word is the only trigger: time passing never announces anything.
  */
-export function announceUpcomingIfDue(active: ActiveSession, speech: SpeechPort, now: number): void {
-  const { session, decision } = active;
-  const startedAt = session.currentWordStartedAt;
-  const typedEnough = session.typedCount >= decision.announceAtTypedCount;
-  const delayElapsed = startedAt !== undefined && now - startedAt >= decision.announceAfterMs;
-  if (typedEnough || delayElapsed) {
+export function announceUpcomingIfDue(active: ActiveSession, speech: SpeechPort): void {
+  if (active.session.typedCount >= active.decision.announceAtTypedCount) {
     announceUpcoming(active, speech);
   }
 }

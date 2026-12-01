@@ -3,9 +3,8 @@ import type { ApplicationContext } from "./context";
 import { OnKeystroke } from "./on-keystroke";
 import type { ClockPort, SpeechPort, WordSourcePort } from "./ports";
 import { SessionStore } from "./session-store";
-import type { SessionView } from "./session-view";
+import { toSessionView, type SessionView } from "./session-view";
 import { StartSession } from "./start-session";
-import { Tick } from "./tick";
 
 export class FakeClock implements ClockPort {
   private current = 0;
@@ -61,7 +60,8 @@ export interface Harness {
   readonly store: SessionStore;
   readonly startSession: StartSession;
   readonly onKeystroke: OnKeystroke;
-  readonly tick: Tick;
+  /** The view of the session as it stands, without touching it; undefined before any session. */
+  view(): SessionView | undefined;
   /** Presses each character of `text` as its own key, without advancing the clock. */
   press(text: string): SessionView | undefined;
 }
@@ -80,7 +80,7 @@ export function createHarness(script: readonly string[], policy: PacingPolicy = 
     store,
     startSession: new StartSession(context),
     onKeystroke,
-    tick: new Tick(context),
+    view: () => (store.current === undefined ? undefined : toSessionView(store.current, policy)),
     press(text) {
       let view: SessionView | undefined;
       for (const key of text) {

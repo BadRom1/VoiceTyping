@@ -17,7 +17,7 @@ export class StartSession {
   }
 
   execute({ wordCount = DEFAULT_WORD_COUNT }: StartSessionRequest = {}): SessionView {
-    const { store, policy, speech, clock, words } = this.context;
+    const { store, policy, speech, words } = this.context;
     assertValidWordCount(wordCount);
     // Everything that can fail happens before the first side effect.
     const firstWord = Word.of(words.next());
@@ -30,7 +30,7 @@ export class StartSession {
     const active: ActiveSession = { session, decision: policy.decide(firstWord, session.history) };
     store.current = active;
     speech.speak(firstWord.text);
-    announceUpcomingIfDue(active, speech, clock.now());
+    announceUpcomingIfDue(active, speech);
     return toSessionView(active, policy);
   }
 }

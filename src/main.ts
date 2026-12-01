@@ -1,5 +1,5 @@
 // Composition root: wiring only.
-import { OnKeystroke, SessionStore, StartSession, Tick, type ApplicationContext } from "./application";
+import { OnKeystroke, SessionStore, StartSession, type ApplicationContext } from "./application";
 import { PacingPolicy } from "./domain";
 import { PerformanceClock } from "./infrastructure/clock/performance-clock";
 import { parseOptions } from "./infrastructure/config/options";
@@ -69,14 +69,9 @@ async function bootstrap(root: HTMLElement): Promise<void> {
     view,
     startSession: new StartSession(context),
     onKeystroke: new OnKeystroke(context),
-    tick: new Tick(context),
     wordCount: options.words,
     unlock: () => speech.adapter.unlock(),
     cancelSpeech: () => speech.adapter.cancel(),
-    frames: {
-      request: (callback) => window.requestAnimationFrame(callback),
-      cancel: (handle) => window.cancelAnimationFrame(handle),
-    },
     document,
   }).start();
 }

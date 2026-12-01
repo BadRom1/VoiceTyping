@@ -16,8 +16,11 @@ export interface PacingConfig {
   readonly startWpm: number;
   readonly minWpm: number;
   readonly maxWpm: number;
-  /** Fraction of the current word's expected duration after which the next word is announced. */
-  readonly announceRatio: number;
+  /**
+   * Lead, in milliseconds, aimed for between the announcement of the next word and the expected end
+   * of the current one, its validating space included.
+   */
+  readonly leadMs: number;
   /** A word typed slower than this is a long pause and is left out of the rolling WPM. */
   readonly pauseWpm: number;
 }
@@ -27,14 +30,15 @@ export const DEFAULT_PACING_CONFIG: PacingConfig = Object.freeze({
   startWpm: 30,
   minWpm: 15,
   maxWpm: 150,
-  announceRatio: 0.4,
+  leadMs: 600,
   pauseWpm: 7,
 });
 
 export interface PacingDecision {
-  /** Delay, counted from the start of the current word, after which the next word is announced. */
-  readonly announceAfterMs: number;
-  /** Typed-character count of the current word at which the announcement must fire regardless of the delay. */
+  /**
+   * Typed-character count of the current word from which the next word is announced: always before
+   * the end of the word, and 0 when it must be announced without waiting for a keystroke.
+   */
   readonly announceAtTypedCount: number;
 }
 
@@ -68,16 +72,23 @@ export class PacingPolicy {
     return measured === 0 ? startWpm : Math.min(maxWpm, Math.max(minWpm, measured));
   }
 
+  /**
+   * Places the announcement `leadMs` before the expected end of the current word, counted in
+   * keystrokes at the rolling pace: a slow typist hears the next word late in the current one, a
+   * fast typist earlier. Progress alone triggers it, never elapsed time.
+   */
   decide(currentWord: Word, history: readonly WordResult[]): PacingDecision {
-    const announceAtTypedCount = Math.max(0, currentWord.length - 1);
-    if (announceAtTypedCount === 0) {
-      return { announceAfterMs: 0, announceAtTypedCount };
-    }
-    const standardWords = (currentWord.length + 1) / CHARS_PER_STANDARD_WORD;
-    const expectedMs = (standardWords / this.rollingWpm(history)) * MS_PER_MINUTE;
-    return { announceAfterMs: expectedMs * this.config.announceRatio, announceAtTypedCount };
+    const lastCount = Math.max(0, currentWord.length - 1);
+    const msPerChar = MS_PER_MINUTE / (CHARS_PER_STANDARD_WORD * this.rollingWpm(history));
+    // Keystrokes still to come, validating space included, when the announcement starts.
+    const remaining = Math.ceil(this.config.leadMs / msPerChar - ROUNDING_TOLERANCE);
+    const announceAtTypedCount = Math.min(lastCount, Math.max(0, currentWord.length + 1 - remaining));
+    return { announceAtTypedCount };
   }
 }
+
+/** Keeps a measured pace a rounding error away from a whole number of keystrokes from costing one more. */
+const ROUNDING_TOLERANCE = 1e-9;
 
 function isUsable(result: WordResult, pauseWpm: number): boolean {
   return durationMs(result) > 0 && rawWpm(result) >= pauseWpm;
@@ -89,7 +100,7 @@ function validate(config: PacingConfig): void {
       throw new RangeError(`Pacing config "${name}" must be a finite number, got ${String(value)}`);
     }
   }
-  const { windowSize, startWpm, minWpm, maxWpm, announceRatio, pauseWpm } = config;
+  const { windowSize, startWpm, minWpm, maxWpm, leadMs, pauseWpm } = config;
   if (!Number.isInteger(windowSize) || windowSize < 1) {
     throw new RangeError(`windowSize must be a positive integer, got ${windowSize}`);
   }
@@ -102,8 +113,8 @@ function validate(config: PacingConfig): void {
   if (startWpm < minWpm || startWpm > maxWpm) {
     throw new RangeError(`startWpm (${startWpm}) must be within [${minWpm}, ${maxWpm}]`);
   }
-  if (announceRatio < 0 || announceRatio >= 1) {
-    throw new RangeError(`announceRatio must be within [0, 1), got ${announceRatio}`);
+  if (leadMs < 0) {
+    throw new RangeError(`leadMs must not be negative, got ${leadMs}`);
   }
   if (pauseWpm < 0) {
     throw new RangeError(`pauseWpm must not be negative, got ${pauseWpm}`);

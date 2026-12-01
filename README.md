@@ -2,7 +2,7 @@
 
 Entraînement à la frappe par **dictée adaptative**, en français, dans le navigateur.
 
-Une voix lit les mots un par un ; tu tapes le mot courant puis tu valides avec espace. Plus tu tapes vite, plus les annonces s'enchaînent vite, et le mot suivant est toujours annoncé avant la fin du mot en cours : il faut écouter en avance tout en tapant. En fin de session : vitesse moyenne, précision et courbe de vitesse par mot.
+Une voix lit les mots un par un ; tu tapes le mot courant puis tu valides avec espace. Plus tu tapes vite, plus le mot suivant est annoncé tôt dans le mot en cours, et il l'est toujours avant la fin de celui-ci : il faut écouter en avance tout en tapant. En fin de session : vitesse moyenne, précision et courbe de vitesse par mot.
 
 Application locale, sans serveur ni compte, sans framework UI.
 
@@ -111,7 +111,7 @@ env PIPER_VOICE=fr_FR-tom-medium pnpm generate-clips
 Architecture hexagonale en trois couches, dans `src/` :
 
 - `domain/` : le métier pur (`Word`, `TypingSession`, `PacingPolicy`, calculs de WPM). Aucune dépendance.
-- `application/` : les cas d'usage (`StartSession`, `OnKeystroke`, `Tick`) et les **ports** qu'ils attendent de l'extérieur : `SpeechPort` (dire un mot), `ClockPort` (l'heure), `WordSourcePort` (le mot suivant). Ne dépend que du domaine.
+- `application/` : les cas d'usage (`StartSession`, `OnKeystroke`) et les **ports** qu'ils attendent de l'extérieur : `SpeechPort` (dire un mot), `ClockPort` (l'heure, pour horodater les frappes), `WordSourcePort` (le mot suivant). Ne dépend que du domaine.
 - `infrastructure/` : les adaptateurs. Horloge (`performance.now()`), mots (tirage aléatoire, tampon d'avance), parole (synthèse du navigateur, clips Piper), interface DOM, lecture des paramètres d'URL.
 
 `src/main.ts` est la racine de composition : il choisit les adaptateurs et les branche sur les cas d'usage, rien d'autre.
@@ -125,8 +125,9 @@ Architecture hexagonale en trois couches, dans `src/` :
 
 ## Choix techniques
 
-- **Use case `Tick` plutôt qu'un port timer.** L'infrastructure appelle `Tick` à chaque image (`requestAnimationFrame`) ; il déclenche les annonces dues et renvoie la vue. Le cœur reste sans minuterie et se teste avec une horloge factice.
-- **Double déclencheur d'annonce.** Le mot suivant est annoncé après un délai égal à 40 % de la durée attendue du mot courant au WPM glissant, ou au plus tard à la frappe de l'avant-dernier caractère ; un filet l'annonce à la validation si aucun des deux n'a joué.
+- **Annonce déclenchée par la progression dans le mot, jamais par le temps.** Le mot suivant doit commencer à être dit `leadMs` (600 ms par défaut) avant la fin attendue du mot courant, espace de validation compris. Au WPM glissant, une frappe dure `60000 / (5 × WPM)` ms : l'annonce part donc quand il reste `ceil(leadMs / durée d'une frappe)` frappes à faire, soit après `longueur + 1 − frappes restantes` caractères tapés, valeur bornée entre 0 et l'avant-dernier caractère. Sur un mot de 6 lettres : après 5 lettres à 30 WPM, 4 à 60 WPM, 2 à 100 WPM. Un typiste très rapide entend l'annonce dès le début du mot (seuil 0) ; un typiste arrêté sur la première lettre n'entend rien tant qu'il n'avance pas. Un filet annonce le mot à la validation si le seuil n'a pas été atteint (mot validé trop tôt).
+- **Limite assumée : les mots très courts.** Sur un mot de 2 lettres, l'annonce part forcément à la 1re lettre au plus tard, et un mot d'1 lettre annonce le suivant dès qu'il devient le mot courant : c'est le prix de « toujours avant la fin du mot ».
+- **Ni minuterie ni boucle de rendu.** Les cas d'usage ne réagissent qu'aux frappes, et la vue ne change qu'à ces moments-là : l'interface est redessinée au démarrage et après chaque touche. `ClockPort` ne sert qu'à horodater les frappes pour les calculs de vitesse.
 - **WPM glissant brut** sur les 5 derniers mots hors pause (un mot tapé à moins de 7 WPM est une longue pause, ignorée), borné entre 15 et 150, 30 au départ.
 - **WPM de fin de session : net.** Un mot faux compte pour 0 caractère.
 - **Précision** = frappes correctes / frappes. L'espace de validation compte (faux si le mot est faux) et Backspace ne rembourse pas les erreurs.

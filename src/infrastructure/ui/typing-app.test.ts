@@ -2,38 +2,11 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createHarness, type Harness } from "../../application/test-fakes";
 import { AppView } from "./app-view";
-import { TypingApp, type FrameScheduler } from "./typing-app";
-
-class ManualFrames implements FrameScheduler {
-  private callbacks = new Map<number, () => void>();
-  private nextHandle = 1;
-
-  request(callback: () => void): number {
-    const handle = this.nextHandle++;
-    this.callbacks.set(handle, callback);
-    return handle;
-  }
-
-  cancel(handle: number): void {
-    this.callbacks.delete(handle);
-  }
-
-  get pending(): number {
-    return this.callbacks.size;
-  }
-
-  /** Runs the frames requested so far. */
-  step(): void {
-    const due = [...this.callbacks.values()];
-    this.callbacks.clear();
-    due.forEach((callback) => callback());
-  }
-}
+import { TypingApp } from "./typing-app";
 
 describe("TypingApp", () => {
   let root: HTMLElement;
   let harness: Harness;
-  let frames: ManualFrames;
   let view: AppView;
   let unlocks: number;
   let cancels: number;
@@ -53,7 +26,6 @@ describe("TypingApp", () => {
       view,
       startSession: harness.startSession,
       onKeystroke: harness.onKeystroke,
-      tick: harness.tick,
       wordCount,
       unlock: () => {
         unlocks += 1;
@@ -61,7 +33,6 @@ describe("TypingApp", () => {
       cancelSpeech: () => {
         cancels += 1;
       },
-      frames,
       document,
     });
     app.start();
@@ -72,7 +43,6 @@ describe("TypingApp", () => {
     root = document.createElement("main");
     document.body.append(root);
     harness = createHarness(["le", "été", "cœur", "noël", "où", "déjà"]);
-    frames = new ManualFrames();
     view = new AppView(root, { showNext: false });
     unlocks = 0;
     cancels = 0;
@@ -95,7 +65,6 @@ describe("TypingApp", () => {
     expect(screen()).toBe("home");
     expect(document.activeElement).toBe(view.input);
     expect(harness.speech.spoken).toEqual([]);
-    expect(frames.pending).toBe(0);
   });
 
   it("unlocks the audio then starts the session on Enter", () => {
@@ -133,19 +102,17 @@ describe("TypingApp", () => {
     expect(Array.from(root.querySelectorAll(".word .char"), (node) => node.className)).toEqual(["char correct", "char pending"]);
   });
 
-  it("ticks on every frame while typing, which announces the upcoming word", () => {
+  it("announces the upcoming word from the progress in the word, never from the time spent", () => {
     harness = createHarness(["bonjour", "été", "cœur"]);
     start(3);
     press("Enter");
-    expect(frames.pending).toBe(1);
-    // The announce delay runs from the first keystroke of the session.
     type("b");
-    frames.step();
-    expect(harness.speech.spoken).toEqual(["bonjour"]);
     harness.clock.advance(60_000);
-    frames.step();
+    type("onjo");
+    expect(harness.speech.spoken).toEqual(["bonjour"]);
+    expect(root.querySelector(".stat-progress")?.textContent).toBe("0 / 3");
+    type("u");
     expect(harness.speech.spoken).toEqual(["bonjour", "été"]);
-    expect(frames.pending).toBe(1);
   });
 
   it("ignores Enter while typing", () => {
@@ -157,7 +124,7 @@ describe("TypingApp", () => {
     expect(root.querySelector(".word .correct")?.textContent).toBe("l");
   });
 
-  it("shows the summary and stops ticking at the end of the session", () => {
+  it("shows the summary at the end of the session", () => {
     start();
     press("Enter");
     harness.clock.advance(1000);
@@ -166,8 +133,6 @@ describe("TypingApp", () => {
     type("été ");
     expect(screen()).toBe("summary");
     expect(root.querySelector(".result-accuracy")?.textContent).toBe("100 %");
-    frames.step();
-    expect(frames.pending).toBe(0);
   });
 
   it("restarts a session on Enter from the summary", () => {
@@ -179,19 +144,16 @@ describe("TypingApp", () => {
     expect(screen()).toBe("typing");
     expect(wordText()).toBe("été");
     expect(unlocks).toBe(2);
-    expect(frames.pending).toBe(1);
   });
 
-  it("abandons on Escape: back home, no more ticking, keys ignored", () => {
+  it("abandons on Escape: back home, keys ignored", () => {
     start();
     press("Enter");
     type("l");
     press("Escape");
     expect(screen()).toBe("home");
-    expect(frames.pending).toBe(0);
     const spoken = harness.speech.spoken.length;
     type("e ");
-    frames.step();
     expect(screen()).toBe("home");
     expect(harness.speech.spoken.length).toBe(spoken);
   });

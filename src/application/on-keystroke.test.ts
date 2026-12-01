@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { PacingPolicy } from "../domain";
 import { createHarness, type Harness } from "./test-fakes";
 
 /** Types a whole word and validates it, the word lasting `durationMs` on the clock. */
@@ -7,16 +8,25 @@ function typeWord(harness: Harness, text: string, durationMs: number): void {
   harness.press(`${text} `);
 }
 
-/** Ticks in 10 ms steps until the upcoming word is announced; returns the elapsed time. */
-function elapsedUntilAnnounced(harness: Harness): number {
-  const from = harness.clock.now();
-  while (harness.tick.execute()?.upcomingAnnounced !== true) {
-    harness.clock.advance(10);
-    if (harness.clock.now() - from > 60_000) {
-      throw new Error("The upcoming word was never announced");
+/**
+ * Types a whole word key by key and validates it, the word lasting `durationMs` on the clock.
+ * Returns the typed-character count at which the upcoming word was announced (0 when it already
+ * was before the first key).
+ */
+function typedCountWhenAnnounced(harness: Harness, text: string, durationMs: number): number {
+  harness.clock.advance(durationMs);
+  let announcedAt = harness.view()?.upcomingAnnounced === true ? 0 : undefined;
+  Array.from(text).forEach((char, index) => {
+    const view = harness.onKeystroke.execute(char);
+    if (announcedAt === undefined && view?.upcomingAnnounced === true) {
+      announcedAt = index + 1;
     }
+  });
+  harness.press(" ");
+  if (announcedAt === undefined) {
+    throw new Error("The upcoming word was never announced before the validation");
   }
-  return harness.clock.now() - from;
+  return announcedAt;
 }
 
 describe("OnKeystroke", () => {
@@ -96,7 +106,8 @@ describe("OnKeystroke", () => {
   });
 
   describe("announcing the upcoming word", () => {
-    it("announces as soon as only one letter is left, even before the delay", () => {
+    // With the default policy (30 WPM at start, 600 ms of lead) the threshold is the last-but-one letter.
+    it("announces once the typed count reaches the pacing threshold", () => {
       const { startSession, press, speech } = createHarness(["chat", "chien", "loup"]);
       startSession.execute({ wordCount: 3 });
       expect(press("ch")?.upcomingAnnounced).toBe(false);
@@ -105,23 +116,38 @@ describe("OnKeystroke", () => {
       expect(speech.spoken).toEqual(["chat", "chien"]);
     });
 
-    it("announces on a keystroke when the delay has already elapsed", () => {
-      const { startSession, press, clock, speech } = createHarness(["chat", "chien", "loup"]);
+    it("never announces because time has passed: only progress in the word counts", () => {
+      const harness = createHarness(["chat", "chien", "loup"]);
+      const { startSession, press, clock, speech } = harness;
       startSession.execute({ wordCount: 3 });
-      press("c");
-      clock.advance(800);
-      expect(press("h")?.upcomingAnnounced).toBe(true);
+      clock.advance(60_000);
+      expect(harness.view()?.upcomingAnnounced).toBe(false);
+      expect(press("c")?.upcomingAnnounced).toBe(false);
+      clock.advance(60_000);
+      expect(harness.view()?.upcomingAnnounced).toBe(false);
+      expect(press("h")?.upcomingAnnounced).toBe(false);
+      expect(speech.spoken).toEqual(["chat"]);
+    });
+
+    it("does not go back on an announcement when the count drops under the threshold", () => {
+      const { startSession, press, onKeystroke, speech } = createHarness(["chat", "chien", "loup"]);
+      startSession.execute({ wordCount: 3 });
+      press("cha");
+      expect(onKeystroke.execute("Backspace")?.upcomingAnnounced).toBe(true);
+      press("at");
       expect(speech.spoken).toEqual(["chat", "chien"]);
     });
 
-    it("does not announce twice when both triggers fire", () => {
-      const { startSession, press, tick, clock, speech } = createHarness(["chat", "chien", "loup"]);
-      startSession.execute({ wordCount: 3 });
-      press("cha");
-      clock.advance(5000);
-      tick.execute();
-      press("t");
-      expect(speech.spoken).toEqual(["chat", "chien"]);
+    it("announces at the very start of a word when the typist is fast enough", () => {
+      // 150 WPM = 80 ms per character: the 600 ms lead is longer than a 4-letter word.
+      const { startSession, press, speech } = createHarness(
+        ["chat", "loup", "lynx", "chien"],
+        new PacingPolicy({ startWpm: 150 }),
+      );
+      expect(startSession.execute({ wordCount: 4 }).upcomingAnnounced).toBe(true);
+      expect(speech.spoken).toEqual(["chat", "loup"]);
+      expect(press("chat ")).toMatchObject({ currentWord: "loup", upcomingWord: "lynx", upcomingAnnounced: true });
+      expect(speech.spoken).toEqual(["chat", "loup", "lynx"]);
     });
 
     it("announces before validating a word that was cut short", () => {
@@ -213,27 +239,25 @@ describe("OnKeystroke", () => {
   });
 
   describe("adaptive pacing", () => {
-    it("announces sooner after fast words and later after slow ones", () => {
-      const words = Array.from({ length: 12 }, () => "chat");
+    it("announces earlier in the word after fast words and later after slow ones", () => {
+      const words = Array.from({ length: 13 }, () => "jardin");
       const harness = createHarness(words);
       harness.startSession.execute({ wordCount: words.length });
 
-      harness.press("c");
-      const initialDelay = elapsedUntilAnnounced(harness);
-      expect(initialDelay).toBe(800);
-      harness.press("hat ");
+      // No history yet: 30 WPM, 400 ms per character, 2 keystrokes left.
+      expect(typedCountWhenAnnounced(harness, "jardin", 0)).toBe(5);
 
+      // 7 characters in 700 ms = 120 WPM, 100 ms per character: 6 keystrokes left.
       for (let i = 0; i < 4; i += 1) {
-        typeWord(harness, "chat", 500);
+        typeWord(harness, "jardin", 700);
       }
-      const delayAfterSpeedUp = elapsedUntilAnnounced(harness);
-      expect(delayAfterSpeedUp).toBeLessThan(initialDelay);
+      expect(typedCountWhenAnnounced(harness, "jardin", 700)).toBe(1);
 
-      for (let i = 0; i < 4; i += 1) {
-        typeWord(harness, "chat", 3000);
+      // 7 characters in 3 s = 28 WPM: back to 2 keystrokes left.
+      for (let i = 0; i < 5; i += 1) {
+        typeWord(harness, "jardin", 3000);
       }
-      const delayAfterSlowDown = elapsedUntilAnnounced(harness);
-      expect(delayAfterSlowDown).toBeGreaterThan(delayAfterSpeedUp);
+      expect(typedCountWhenAnnounced(harness, "jardin", 3000)).toBe(5);
     });
   });
 
@@ -274,15 +298,19 @@ describe("OnKeystroke", () => {
         spokenAt.push({ word, completed: completedCount() });
         // Never more than one word ahead: the current word and the upcoming one.
         expect(spokenAt.length, `"${word}" was spoken too early`).toBeLessThanOrEqual(completedCount() + 2);
+        // An upcoming word is always announced before the end of the current one.
+        const session = harness.store.current?.session;
+        if (session?.currentWord !== undefined && word !== session.currentWord.text) {
+          expect(session.typedCount, `"${word}" was announced too late`).toBeLessThan(session.currentWord.length);
+        }
       };
 
       harness.startSession.execute({ wordCount: words.length });
-      let view = harness.tick.execute();
+      let view = harness.view();
       for (const text of typed) {
         for (const char of text) {
           harness.clock.advance(120);
           harness.onKeystroke.execute(char === "\b" ? "Backspace" : char);
-          harness.tick.execute();
           expect(harness.source.calls).toBeLessThanOrEqual(completedCount() + 2);
         }
         harness.clock.advance(120);
@@ -308,7 +336,6 @@ describe("OnKeystroke", () => {
       expect(view?.accuracy).toBeGreaterThan(0);
 
       harness.clock.advance(10_000);
-      harness.tick.execute();
       harness.press("x ");
       expect(harness.speech.spoken).toEqual(words);
       expect(harness.source.calls).toBe(words.length);
@@ -341,13 +368,13 @@ describe("OnKeystroke — robustness", () => {
   });
 
   it("leaves the word unvalidated when the word source fails, so that the space can be retried", () => {
-    const { startSession, press, tick, source, speech } = createHarness(["chat", "chien", "loup", "lynx"]);
+    const { startSession, press, view, source, speech } = createHarness(["chat", "chien", "loup", "lynx"]);
     startSession.execute({ wordCount: 4 });
     const before = press("chat");
     source.failOnCall = 2;
 
     expect(() => press(" ")).toThrow("The word source is unavailable");
-    expect(tick.execute()).toEqual(before);
+    expect(view()).toEqual(before);
     expect(speech.spoken).toEqual(["chat", "chien"]);
 
     expect(press(" ")).toMatchObject({ currentWord: "chien", upcomingWord: "loup", completedCount: 1 });
@@ -355,12 +382,12 @@ describe("OnKeystroke — robustness", () => {
   });
 
   it("leaves the word unvalidated when the source returns an invalid word", () => {
-    const { startSession, press, tick } = createHarness(["chat", "chien", "deux mots", "loup"]);
+    const { startSession, press, view } = createHarness(["chat", "chien", "deux mots", "loup"]);
     startSession.execute({ wordCount: 4 });
     const before = press("chat");
 
     expect(() => press(" ")).toThrow(RangeError);
-    expect(tick.execute()).toEqual(before);
+    expect(view()).toEqual(before);
 
     expect(press(" ")).toMatchObject({ currentWord: "chien", upcomingWord: "loup", completedCount: 1 });
   });
@@ -368,7 +395,7 @@ describe("OnKeystroke — robustness", () => {
   it("draws exactly 30 words over a default session", () => {
     const harness = createHarness(Array.from({ length: 40 }, () => "chat"));
     harness.startSession.execute();
-    let view = harness.tick.execute();
+    let view = harness.view();
     for (let i = 0; i < 30; i += 1) {
       harness.clock.advance(1000);
       view = harness.press("chat ");
