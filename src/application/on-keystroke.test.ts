@@ -106,7 +106,7 @@ describe("OnKeystroke", () => {
   });
 
   describe("announcing the upcoming word", () => {
-    // With the default policy (30 WPM at start, 600 ms of lead) the threshold is the last-but-one letter.
+    // With the default policy (30 WPM at start, 450 ms of lead) the threshold is the last-but-one letter.
     it("announces once the typed count reaches the pacing threshold", () => {
       const { startSession, press, speech } = createHarness(["chat", "chien", "loup"]);
       startSession.execute({ wordCount: 3 });
@@ -138,16 +138,43 @@ describe("OnKeystroke", () => {
       expect(speech.spoken).toEqual(["chat", "chien"]);
     });
 
-    it("announces at the very start of a word when the typist is fast enough", () => {
-      // 150 WPM = 80 ms per character: the 600 ms lead is longer than a 4-letter word.
+    it("waits for the first letter of a word even when the typist is very fast", () => {
+      // 150 WPM = 80 ms per character: the 450 ms lead is longer than a 4-letter word.
       const { startSession, press, speech } = createHarness(
         ["chat", "loup", "lynx", "chien"],
         new PacingPolicy({ startWpm: 150 }),
       );
-      expect(startSession.execute({ wordCount: 4 }).upcomingAnnounced).toBe(true);
+      expect(startSession.execute({ wordCount: 4 }).upcomingAnnounced).toBe(false);
+      expect(speech.spoken).toEqual(["chat"]);
+      expect(press("c")?.upcomingAnnounced).toBe(true);
       expect(speech.spoken).toEqual(["chat", "loup"]);
-      expect(press("chat ")).toMatchObject({ currentWord: "loup", upcomingWord: "lynx", upcomingAnnounced: true });
-      expect(speech.spoken).toEqual(["chat", "loup", "lynx"]);
+    });
+
+    it.each([
+      ["a fast", new PacingPolicy({ startWpm: 150 })],
+      ["a fast typist and a huge lead with", new PacingPolicy({ startWpm: 150, leadMs: 2000 })],
+      ["the default", new PacingPolicy()],
+    ])("never announces word N+2 in the event that validates word N, with %s policy", (_label, policy) => {
+      const words = ["chat", "le", "jardin", "anticonstitutionnellement", "ou", "lynx", "chien"];
+      const harness = createHarness(words, policy);
+      harness.startSession.execute({ wordCount: words.length });
+      words.slice(0, -2).forEach((word, index) => {
+        harness.press(word);
+        const spokenBefore = harness.speech.spoken.length;
+        const view = harness.press(" ");
+        // Word N+1 was announced while typing N; N+2 must wait for a keystroke of N+1.
+        expect(harness.speech.spoken.slice(spokenBefore), `validating « ${word} »`).toEqual([]);
+        expect(view?.upcomingAnnounced, `validating « ${word} »`).toBe(false);
+        expect(harness.speech.spoken).toHaveLength(index + 2);
+      });
+    });
+
+    it("announces word N+2 at once only when word N+1 has a single letter", () => {
+      const { startSession, press, speech } = createHarness(["chat", "à", "loup", "lynx"]);
+      startSession.execute({ wordCount: 4 });
+      press("chat");
+      expect(press(" ")?.upcomingAnnounced).toBe(true);
+      expect(speech.spoken).toEqual(["chat", "à", "loup"]);
     });
 
     it("announces before validating a word that was cut short", () => {
@@ -247,11 +274,11 @@ describe("OnKeystroke", () => {
       // No history yet: 30 WPM, 400 ms per character, 2 keystrokes left.
       expect(typedCountWhenAnnounced(harness, "jardin", 0)).toBe(5);
 
-      // 7 characters in 700 ms = 120 WPM, 100 ms per character: 6 keystrokes left.
+      // 7 characters in 700 ms = 120 WPM, 100 ms per character: 5 keystrokes left.
       for (let i = 0; i < 4; i += 1) {
         typeWord(harness, "jardin", 700);
       }
-      expect(typedCountWhenAnnounced(harness, "jardin", 700)).toBe(1);
+      expect(typedCountWhenAnnounced(harness, "jardin", 700)).toBe(2);
 
       // 7 characters in 3 s = 28 WPM: back to 2 keystrokes left.
       for (let i = 0; i < 5; i += 1) {

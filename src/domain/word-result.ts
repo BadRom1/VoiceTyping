@@ -24,13 +24,18 @@ export function durationMs(result: WordResult): number {
   return result.endedAt - result.startedAt;
 }
 
-/** The word plus the space that validates it. */
+/**
+ * Keystrokes the word stands for when measuring a pace: the characters actually typed, capped at
+ * the length of the word, plus the space that validates it. A long word validated after one
+ * letter is two keystrokes, not a burst of speed.
+ */
 export function rawChars(result: WordResult): number {
-  return result.word.length + 1;
+  return Math.min(Array.from(result.typed).length, result.word.length) + 1;
 }
 
+/** The word plus the space that validates it, when it was typed correctly; nothing otherwise. */
 export function netChars(result: WordResult): number {
-  return result.correct ? rawChars(result) : 0;
+  return result.correct ? result.word.length + 1 : 0;
 }
 
 export function rawWpm(result: WordResult): number {

@@ -1,10 +1,18 @@
 // Composition root: wiring only.
-import { OnKeystroke, SessionStore, StartSession, type ApplicationContext } from "./application";
+import {
+  GetLetterStats,
+  OnKeystroke,
+  ResetLetterStats,
+  SessionStore,
+  StartSession,
+  type ApplicationContext,
+} from "./application";
 import { PacingPolicy } from "./domain";
 import { PerformanceClock } from "./infrastructure/clock/performance-clock";
 import { parseOptions } from "./infrastructure/config/options";
 import { createSpeech } from "./infrastructure/speech/create-speech";
 import { LatencyStats } from "./infrastructure/speech/latency";
+import { LocalStorageLetterStatsStore } from "./infrastructure/storage/local-storage-letter-stats-store";
 import { SpeechSynthesisAdapter } from "./infrastructure/speech/speech-synthesis-adapter";
 import { AppView } from "./infrastructure/ui/app-view";
 import { showBootError } from "./infrastructure/ui/boot-error";
@@ -38,15 +46,16 @@ async function bootstrap(root: HTMLElement): Promise<void> {
 
   const randomWords = new RandomWordSource(wordList);
   const words = speech.preload === undefined ? randomWords : new LookaheadWordSource(randomWords, speech.preload);
+  const storage = browserStorage();
   const context: ApplicationContext = {
     store: new SessionStore(),
-    policy: new PacingPolicy(),
+    policy: new PacingPolicy({ leadMs: options.lead }),
     speech: speech.adapter,
     clock,
     words,
+    letterStats: new LocalStorageLetterStatsStore(storage),
   };
 
-  const storage = browserStorage();
   const view = new AppView(root, {
     showNext: loadShowNext(storage, options.showNext),
     onShowNextChange: (showNext) => saveShowNext(storage, showNext),
@@ -69,6 +78,9 @@ async function bootstrap(root: HTMLElement): Promise<void> {
     view,
     startSession: new StartSession(context),
     onKeystroke: new OnKeystroke(context),
+    getLetterStats: new GetLetterStats(context),
+    resetLetterStats: new ResetLetterStats(context),
+    confirm: (message) => window.confirm(message),
     wordCount: options.words,
     unlock: () => speech.adapter.unlock(),
     cancelSpeech: () => speech.adapter.cancel(),

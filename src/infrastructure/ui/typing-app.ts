@@ -1,4 +1,4 @@
-import type { SessionView, StartSessionRequest } from "../../application";
+import type { LetterStatsView, SessionView, StartSessionRequest } from "../../application";
 import type { AppView } from "./app-view";
 import { InputTranslator } from "./input-translator";
 
@@ -6,6 +6,10 @@ export interface TypingAppDeps {
   readonly view: AppView;
   readonly startSession: { execute(request?: StartSessionRequest): SessionView };
   readonly onKeystroke: { execute(key: string): SessionView | undefined };
+  readonly getLetterStats: { execute(): LetterStatsView };
+  readonly resetLetterStats: { execute(): void };
+  /** Asks the user to confirm; `window.confirm` in the browser. */
+  readonly confirm: (message: string) => boolean;
   readonly wordCount: number;
   /** Called from the Enter key press, a user gesture that lets the browser play audio. */
   readonly unlock: () => void;
@@ -16,7 +20,12 @@ export interface TypingAppDeps {
 }
 
 /** Clicking these keeps the focus where the browser puts it. */
-const INTERACTIVE = "a, button, input, select, textarea, label, .debug";
+const INTERACTIVE = "a, button, summary, input, select, textarea, label, .debug";
+
+/** Enter activates these: on them it is theirs, not the shortcut that starts a session. */
+const ENTER_ACTIVATED = "a, button, summary";
+
+const RESET_CONFIRMATION = "Effacer les statistiques par lettre ?";
 
 type State = "home" | "typing" | "finished";
 
@@ -45,7 +54,8 @@ export class TypingApp {
     document.addEventListener("click", (event) => this.onClick(event), options);
     document.addEventListener("change", () => this.onOptionChange(), options);
     input.addEventListener("blur", () => setTimeout(() => this.onFocusLost(), 0), options);
-    view.showHome();
+    view.onResetLetterStats(() => this.resetLetterStats());
+    this.showHome();
     input.focus();
   }
 
@@ -59,6 +69,11 @@ export class TypingApp {
   private onClick(event: MouseEvent): void {
     const { target } = event;
     if (target instanceof Element && target.closest(INTERACTIVE) !== null) {
+      // A button clicked with the pointer (`detail` counts the clicks; 0 means the keyboard) has
+      // done its job: the keyboard goes back to the input, so that Enter starts a session again.
+      if (event.detail > 0 && target.closest(ENTER_ACTIVATED) !== null) {
+        this.deps.view.input.focus();
+      }
       return;
     }
     if (this.deps.document.getSelection()?.isCollapsed === false) {
@@ -88,6 +103,9 @@ export class TypingApp {
       return;
     }
     if (event.key === "Enter" && this.state !== "typing") {
+      if (event.target instanceof Element && event.target.closest(ENTER_ACTIVATED) !== null) {
+        return;
+      }
       event.preventDefault();
       this.begin();
     } else if (event.key === "Escape" && this.state !== "home") {
@@ -110,7 +128,24 @@ export class TypingApp {
   private abandon(): void {
     this.deps.cancelSpeech();
     this.state = "home";
-    this.deps.view.showHome();
+    this.showHome();
+    // Escape may come from a button of the screen that has just been hidden.
+    this.deps.view.input.focus();
+  }
+
+  private showHome(): void {
+    this.deps.view.showHome(this.deps.getLetterStats.execute());
+  }
+
+  private resetLetterStats(): void {
+    const { confirm, resetLetterStats, view } = this.deps;
+    if (this.abort.signal.aborted || !confirm(RESET_CONFIRMATION)) {
+      return;
+    }
+    resetLetterStats.execute();
+    this.showHome();
+    // The button has just disappeared with the statistics.
+    view.input.focus();
   }
 
   private onKey(key: string): void {

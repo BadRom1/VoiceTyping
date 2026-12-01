@@ -1,4 +1,6 @@
-import type { SessionSummary, SessionView } from "../../application";
+import type { LetterStatsView, SessionSummary, SessionView } from "../../application";
+import { element, percent } from "./format";
+import { LetterStatsPanel } from "./letter-stats-panel";
 import { renderWpmChart } from "./wpm-chart";
 
 export interface AppViewOptions {
@@ -9,22 +11,15 @@ export interface AppViewOptions {
 
 type ScreenName = "home" | "typing" | "summary";
 
-function element<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text = ""): HTMLElementTagNameMap[K] {
-  const node = document.createElement(tag);
-  node.className = className;
-  node.textContent = text;
-  return node;
-}
-
 function setText(node: HTMLElement, text: string): void {
   if (node.textContent !== text) {
     node.textContent = text;
   }
 }
 
-function percent(ratio: number): string {
-  return `${Math.round(ratio * 100)} %`;
-}
+type StatsScope = "session" | "lifetime";
+
+const SCOPE_LABELS: Record<StatsScope, string> = { session: "session", lifetime: "cumul" };
 
 /**
  * The whole page, built once; `render` then only reflects a `SessionView` into it. Rendering is
@@ -43,6 +38,11 @@ export class AppView {
   private readonly resultWpm: HTMLElement;
   private readonly resultAccuracy: HTMLElement;
   private readonly chartSlot: HTMLElement;
+  private readonly summaryLetters = new LetterStatsPanel();
+  private readonly scopeButtons: Record<StatsScope, HTMLButtonElement>;
+  private readonly homeLetters = new LetterStatsPanel();
+  private readonly homeDetails: HTMLDetailsElement;
+  private resetLetterStats: () => void = () => {};
   private showNext: boolean;
   private lastView: SessionView | undefined = undefined;
   private wordKey: string | undefined = undefined;
@@ -61,6 +61,17 @@ export class AppView {
       element("p", "prompt", "Appuie sur Entrée pour commencer"),
       element("p", "hint", "Écoute le mot, tape-le, puis valide avec espace. Échap pour abandonner."),
     );
+    this.homeDetails = element("details", "letters-home");
+    this.homeDetails.hidden = true;
+    const reset = element("button", "reset-stats", "Réinitialiser");
+    reset.type = "button";
+    reset.addEventListener("click", () => this.resetLetterStats());
+    const foldMarker = element("span", "summary-marker", "▸");
+    foldMarker.setAttribute("aria-hidden", "true");
+    const foldSummary = element("summary", "");
+    foldSummary.append(foldMarker, element("span", "summary-label", "Statistiques par lettre"));
+    this.homeDetails.append(foldSummary, this.homeLetters.element, reset);
+    home.append(this.homeDetails);
 
     const typing = this.screen("typing");
     const stats = element("div", "stats");
@@ -79,7 +90,20 @@ export class AppView {
     this.resultWpm = this.stat(results, "result-wpm", "mots/min en moyenne");
     this.resultAccuracy = this.stat(results, "result-accuracy", "précision");
     this.chartSlot = element("div", "chart-slot");
-    summary.append(element("h2", "title", "Session terminée"), results, this.chartSlot, element("p", "prompt", "Entrée pour recommencer"));
+    const letters = element("section", "letters");
+    const scope = element("div", "scope");
+    scope.setAttribute("role", "group");
+    scope.setAttribute("aria-label", "Période des statistiques");
+    this.scopeButtons = { session: this.scopeButton("session"), lifetime: this.scopeButton("lifetime") };
+    scope.append(this.scopeButtons.session, this.scopeButtons.lifetime);
+    letters.append(element("h3", "letters-title", "Lettres"), scope, this.summaryLetters.element);
+    summary.append(
+      element("h2", "title", "Session terminée"),
+      results,
+      this.chartSlot,
+      letters,
+      element("p", "prompt", "Entrée pour recommencer"),
+    );
 
     this.screens = { home, typing, summary };
 
@@ -109,8 +133,16 @@ export class AppView {
     this.show("home");
   }
 
-  showHome(): void {
+  /** `lifetimeLetterStats`: the letters of every finished session; without any, the section is hidden. */
+  showHome(lifetimeLetterStats: LetterStatsView = { letters: [], toWorkOn: [] }): void {
+    this.homeLetters.update(lifetimeLetterStats);
+    this.homeDetails.hidden = lifetimeLetterStats.letters.length === 0;
     this.show("home");
+  }
+
+  /** Registers what the « Réinitialiser » button does; asking for a confirmation is up to the handler. */
+  onResetLetterStats(handler: () => void): void {
+    this.resetLetterStats = handler;
   }
 
   showNotice(text: string): void {
@@ -137,6 +169,23 @@ export class AppView {
     const section = element("section", "screen");
     section.dataset.screen = name;
     return section;
+  }
+
+  private scopeButton(scope: StatsScope): HTMLButtonElement {
+    const button = element("button", "scope-button", SCOPE_LABELS[scope]);
+    button.type = "button";
+    button.addEventListener("click", () => this.showScope(scope));
+    return button;
+  }
+
+  private showScope(scope: StatsScope): void {
+    for (const [name, button] of Object.entries(this.scopeButtons)) {
+      button.setAttribute("aria-pressed", String(name === scope));
+    }
+    const summary = this.lastView?.summary;
+    if (summary !== undefined) {
+      this.summaryLetters.update(scope === "session" ? summary.letterStats : summary.lifetimeLetterStats);
+    }
   }
 
   private stat(parent: HTMLElement, className: string, label: string): HTMLElement {
@@ -201,7 +250,7 @@ export class AppView {
   }
 
   private renderSummary(summary: SessionSummary): void {
-    const key = `${summary.averageWpm}|${summary.accuracy}|${summary.wpmSeries.join(",")}`;
+    const key = JSON.stringify(summary);
     if (key === this.summaryKey) {
       return;
     }
@@ -209,5 +258,6 @@ export class AppView {
     setText(this.resultWpm, String(Math.round(summary.averageWpm)));
     setText(this.resultAccuracy, percent(summary.accuracy));
     this.chartSlot.replaceChildren(renderWpmChart(summary.wpmSeries));
+    this.showScope("session");
   }
 }

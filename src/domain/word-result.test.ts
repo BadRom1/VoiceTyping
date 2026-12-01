@@ -28,8 +28,30 @@ describe("WordResult metrics", () => {
     expect(rawChars(result({ word: Word.of("été"), typed: "ete", correct: false }))).toBe(4);
   });
 
+  it("counts no more raw characters than were actually typed, plus the space", () => {
+    const long = Word.of("anticonstitutionnellement");
+    expect(rawChars(result({ word: long, typed: "a", correct: false }))).toBe(2);
+    expect(rawChars(result({ word: long, typed: "anti", correct: false }))).toBe(5);
+    expect(rawChars(result({ word: Word.of("été"), typed: "é", correct: false }))).toBe(2);
+  });
+
+  it("does not count the characters typed beyond the word", () => {
+    expect(rawChars(result({ typed: "chatxxx", correct: false }))).toBe(5);
+  });
+
+  it("counts typed characters in code points", () => {
+    expect(rawChars(result({ word: Word.of("cœur"), typed: "c\u{1F600}", correct: false }))).toBe(3);
+  });
+
+  it("does not let a word cut short pass for a fast one", () => {
+    const long = Word.of("anticonstitutionnellement");
+    // 2 characters in 300 ms = 80 WPM, not the 1040 WPM of the 26 characters that were expected.
+    expect(rawWpm(result({ word: long, typed: "a", startedAt: 0, endedAt: 300, correct: false }))).toBeCloseTo(80);
+  });
+
   it("counts net characters only for a correctly typed word", () => {
     expect(netChars(result())).toBe(5);
+    expect(netChars(result({ word: Word.of("été"), typed: "e\u0301te\u0301" }))).toBe(4);
     expect(netChars(result({ typed: "chta", correct: false }))).toBe(0);
   });
 

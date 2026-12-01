@@ -3,15 +3,22 @@ import { parseOptions } from "./options";
 
 describe("parseOptions", () => {
   it("returns the defaults for an empty query string", () => {
-    expect(parseOptions("")).toEqual({ speech: "synth", debug: false, showNext: undefined, words: 30 });
+    expect(parseOptions("")).toEqual({
+      speech: "synth",
+      debug: false,
+      showNext: undefined,
+      words: 30,
+      lead: undefined,
+    });
   });
 
   it("reads every parameter", () => {
-    expect(parseOptions("?speech=piper&debug=1&showNext=1&words=50")).toEqual({
+    expect(parseOptions("?speech=piper&debug=1&showNext=1&words=50&lead=300")).toEqual({
       speech: "piper",
       debug: true,
       showNext: true,
       words: 50,
+      lead: 300,
     });
   });
 
@@ -49,6 +56,22 @@ describe("parseOptions", () => {
     "falls back to 30 words for words=%j",
     (value) => {
       expect(parseOptions(`?words=${encodeURIComponent(value)}`).words).toBe(30);
+    },
+  );
+
+  it.each([
+    ["0", 0],
+    ["450", 450],
+    ["2000", 2000],
+    ["0600", 600],
+  ])("reads lead=%s as milliseconds", (value, expected) => {
+    expect(parseOptions(`?lead=${value}`).lead).toBe(expected);
+  });
+
+  it.each(["2001", "-1", "450.5", "abc", "", "1e3", "300ms", " 300", "99999999999999999999"])(
+    "leaves the default lead for lead=%j",
+    (value) => {
+      expect(parseOptions(`?lead=${encodeURIComponent(value)}`).lead).toBeUndefined();
     },
   );
 });

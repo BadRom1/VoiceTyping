@@ -1,7 +1,9 @@
-import { PacingPolicy } from "../domain";
+import { PacingPolicy, type LetterStatsSnapshot } from "../domain";
 import type { ApplicationContext } from "./context";
+import { GetLetterStats } from "./get-letter-stats";
 import { OnKeystroke } from "./on-keystroke";
-import type { ClockPort, SpeechPort, WordSourcePort } from "./ports";
+import type { ClockPort, LetterStatsStorePort, SpeechPort, WordSourcePort } from "./ports";
+import { ResetLetterStats } from "./reset-letter-stats";
 import { SessionStore } from "./session-store";
 import { toSessionView, type SessionView } from "./session-view";
 import { StartSession } from "./start-session";
@@ -53,6 +55,23 @@ export class ScriptedWordSource implements WordSourcePort {
   }
 }
 
+export class InMemoryLetterStatsStore implements LetterStatsStorePort {
+  /** What `load` returns; replaced by every save. */
+  data: unknown = undefined;
+  loads = 0;
+  readonly saved: LetterStatsSnapshot[] = [];
+
+  load(): unknown {
+    this.loads += 1;
+    return this.data;
+  }
+
+  save(snapshot: LetterStatsSnapshot): void {
+    this.saved.push(snapshot);
+    this.data = snapshot;
+  }
+}
+
 export interface Harness {
   readonly clock: FakeClock;
   readonly speech: SpeechSpy;
@@ -60,6 +79,9 @@ export interface Harness {
   readonly store: SessionStore;
   readonly startSession: StartSession;
   readonly onKeystroke: OnKeystroke;
+  readonly letterStatsStore: InMemoryLetterStatsStore;
+  readonly getLetterStats: GetLetterStats;
+  readonly resetLetterStats: ResetLetterStats;
   /** The view of the session as it stands, without touching it; undefined before any session. */
   view(): SessionView | undefined;
   /** Presses each character of `text` as its own key, without advancing the clock. */
@@ -71,7 +93,8 @@ export function createHarness(script: readonly string[], policy: PacingPolicy = 
   const speech = new SpeechSpy();
   const source = new ScriptedWordSource(script);
   const store = new SessionStore();
-  const context: ApplicationContext = { store, policy, speech, clock, words: source };
+  const letterStatsStore = new InMemoryLetterStatsStore();
+  const context: ApplicationContext = { store, policy, speech, clock, words: source, letterStats: letterStatsStore };
   const onKeystroke = new OnKeystroke(context);
   return {
     clock,
@@ -80,6 +103,9 @@ export function createHarness(script: readonly string[], policy: PacingPolicy = 
     store,
     startSession: new StartSession(context),
     onKeystroke,
+    letterStatsStore,
+    getLetterStats: new GetLetterStats(context),
+    resetLetterStats: new ResetLetterStats(context),
     view: () => (store.current === undefined ? undefined : toSessionView(store.current, policy)),
     press(text) {
       let view: SessionView | undefined;

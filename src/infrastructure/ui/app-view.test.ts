@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it } from "vitest";
-import type { SessionView } from "../../application";
+import type { LetterStatView, LetterStatsView, SessionView } from "../../application";
 import { AppView } from "./app-view";
 
 function typingView(overrides: Partial<SessionView> = {}): SessionView {
@@ -19,6 +19,18 @@ function typingView(overrides: Partial<SessionView> = {}): SessionView {
   };
 }
 
+const E_ACUTE: LetterStatView = { letter: "é", attempts: 40, errors: 4, accuracy: 0.9, level: "fair", averageMs: 250 };
+const T: LetterStatView = { letter: "t", attempts: 30, errors: 0, accuracy: 1, level: "good", averageMs: 120 };
+const Z: LetterStatView = { letter: "z", attempts: 8, errors: 4, accuracy: 0.5, level: "weak" };
+const LIFETIME: LetterStatsView = { letters: [E_ACUTE, T, Z], toWorkOn: [Z, E_ACUTE] };
+const NO_LETTERS: LetterStatsView = { letters: [], toWorkOn: [] };
+
+const SESSION_E_ACUTE: LetterStatView = { letter: "é", attempts: 6, errors: 3, accuracy: 0.5, level: "weak", averageMs: 310 };
+const SESSION_LETTERS: LetterStatsView = {
+  letters: [SESSION_E_ACUTE, { letter: "t", attempts: 3, errors: 0, accuracy: 1, level: "good", averageMs: 140 }],
+  toWorkOn: [SESSION_E_ACUTE],
+};
+
 const FINISHED: SessionView = {
   typed: "",
   charStates: [],
@@ -28,7 +40,13 @@ const FINISHED: SessionView = {
   liveWpm: 48,
   accuracy: 0.9,
   finished: true,
-  summary: { averageWpm: 41.6, accuracy: 0.876, wpmSeries: [30, 50, 45] },
+  summary: {
+    averageWpm: 41.6,
+    accuracy: 0.876,
+    wpmSeries: [30, 50, 45],
+    letterStats: SESSION_LETTERS,
+    lifetimeLetterStats: LIFETIME,
+  },
 };
 
 describe("AppView", () => {
@@ -229,7 +247,10 @@ describe("AppView", () => {
     it("redraws the curve for another session", () => {
       const view = new AppView(root, { showNext: false });
       view.render(FINISHED);
-      view.render({ ...FINISHED, summary: { averageWpm: 60, accuracy: 1, wpmSeries: [60, 60] } });
+      view.render({
+        ...FINISHED,
+        summary: { averageWpm: 60, accuracy: 1, wpmSeries: [60, 60], letterStats: NO_LETTERS, lifetimeLetterStats: NO_LETTERS },
+      });
       expect(root.querySelectorAll(".chart")).toHaveLength(1);
       expect(query(".result-wpm").textContent).toBe("60");
       expect(root.querySelector(".chart polyline")?.getAttribute("points")?.split(" ")).toHaveLength(2);
@@ -240,6 +261,134 @@ describe("AppView", () => {
       view.render(FINISHED);
       view.render(typingView());
       expect(visibleScreens()).toEqual(["typing"]);
+    });
+  });
+
+  describe("letter statistics on the summary screen", () => {
+    const letters = (scope: ParentNode = root) =>
+      Array.from(scope.querySelectorAll(".letter-tile .tile-letter"), (node) => node.textContent);
+    const scopeButtons = () => Array.from(root.querySelectorAll<HTMLButtonElement>(".letters .scope-button"));
+    const pressed = () => scopeButtons().map((button) => button.getAttribute("aria-pressed"));
+
+    it("shows a « Lettres » section under the curve, before the restart prompt", () => {
+      const view = new AppView(root, { showNext: false });
+      view.render(FINISHED);
+      const summary = query('[data-screen="summary"]');
+      const section = query('[data-screen="summary"] .letters');
+      expect(section.querySelector("h3")?.textContent).toBe("Lettres");
+      const order = Array.from(summary.children);
+      expect(order.indexOf(section)).toBeGreaterThan(order.indexOf(query(".chart-slot")));
+      expect(order.indexOf(section)).toBeLessThan(order.indexOf(query('[data-screen="summary"] .prompt')));
+    });
+
+    it("starts on the letters of the session", () => {
+      const view = new AppView(root, { showNext: false });
+      view.render(FINISHED);
+      expect(letters(query(".letters"))).toEqual(["é", "t"]);
+      expect(query(".letters .letters-weak").textContent).toBe("À travailler : é");
+    });
+
+    it("offers a session / lifetime switch made of real buttons that say which one is on", () => {
+      const view = new AppView(root, { showNext: false });
+      view.render(FINISHED);
+      expect(scopeButtons().map((button) => button.textContent)).toEqual(["session", "cumul"]);
+      expect(scopeButtons().map((button) => button.type)).toEqual(["button", "button"]);
+      expect(scopeButtons().map((button) => button.tabIndex)).toEqual([0, 0]);
+      expect(pressed()).toEqual(["true", "false"]);
+      expect(query(".letters .scope").getAttribute("role")).toBe("group");
+      expect(query(".letters .scope").getAttribute("aria-label")).toBe("Période des statistiques");
+    });
+
+    it("switches to the lifetime letters and back", () => {
+      const view = new AppView(root, { showNext: false });
+      view.render(FINISHED);
+      scopeButtons()[1]?.click();
+      expect(pressed()).toEqual(["false", "true"]);
+      expect(letters(query(".letters"))).toEqual(["é", "t", "z"]);
+      expect(query(".letters .letters-weak").textContent).toBe("À travailler : z, é");
+      scopeButtons()[0]?.click();
+      expect(pressed()).toEqual(["true", "false"]);
+      expect(letters(query(".letters"))).toEqual(["é", "t"]);
+    });
+
+    it("keeps the chosen scope when the same summary is rendered again", () => {
+      const view = new AppView(root, { showNext: false });
+      view.render(FINISHED);
+      scopeButtons()[1]?.click();
+      const grid = root.querySelector(".letters .letter-grid");
+      view.render({ ...FINISHED });
+      expect(pressed()).toEqual(["false", "true"]);
+      expect(root.querySelector(".letters .letter-grid")).toBe(grid);
+    });
+
+    it("comes back to the session scope for another session", () => {
+      const view = new AppView(root, { showNext: false });
+      view.render(FINISHED);
+      scopeButtons()[1]?.click();
+      view.render({
+        ...FINISHED,
+        summary: {
+          averageWpm: 60,
+          accuracy: 1,
+          wpmSeries: [60],
+          letterStats: { letters: [{ letter: "k", attempts: 3, errors: 0, accuracy: 1, level: "good" }], toWorkOn: [] },
+          lifetimeLetterStats: LIFETIME,
+        },
+      });
+      expect(pressed()).toEqual(["true", "false"]);
+      expect(letters(query(".letters"))).toEqual(["k"]);
+    });
+  });
+
+  describe("letter statistics on the home screen", () => {
+    const details = () => query('[data-screen="home"] details.letters-home') as HTMLDetailsElement;
+
+    it("shows nothing while there are no lifetime statistics", () => {
+      const view = new AppView(root, { showNext: false });
+      expect(details().hidden).toBe(true);
+      view.showHome();
+      expect(details().hidden).toBe(true);
+      view.showHome(NO_LETTERS);
+      expect(details().hidden).toBe(true);
+    });
+
+    it("shows the lifetime grid folded in a details element", () => {
+      const view = new AppView(root, { showNext: false });
+      view.showHome(LIFETIME);
+      expect(details().hidden).toBe(false);
+      expect(details().open).toBe(false);
+      expect(details().querySelector("summary .summary-label")?.textContent).toBe("Statistiques par lettre");
+      expect(Array.from(details().querySelectorAll(".tile-letter"), (node) => node.textContent)).toEqual(["é", "t", "z"]);
+      expect(details().querySelector(".letters-weak")?.textContent).toBe("À travailler : z, é");
+    });
+
+    it("keeps the fold marker of the details away from screen readers", () => {
+      new AppView(root, { showNext: false });
+      const marker = details().querySelector("summary .summary-marker");
+      expect(marker?.getAttribute("aria-hidden")).toBe("true");
+    });
+
+    it("hides it again once the statistics are gone", () => {
+      const view = new AppView(root, { showNext: false });
+      view.showHome(LIFETIME);
+      view.showHome(NO_LETTERS);
+      expect(details().hidden).toBe(true);
+      expect(details().querySelectorAll(".letter-tile")).toHaveLength(0);
+    });
+
+    it("has a reset button that calls the registered handler", () => {
+      const view = new AppView(root, { showNext: false });
+      view.showHome(LIFETIME);
+      const button = details().querySelector<HTMLButtonElement>("button.reset-stats") as HTMLButtonElement;
+      expect(button.textContent).toBe("Réinitialiser");
+      expect(button.type).toBe("button");
+      button.click();
+      let calls = 0;
+      view.onResetLetterStats(() => {
+        calls += 1;
+      });
+      button.click();
+      expect(calls).toBe(1);
     });
   });
 });

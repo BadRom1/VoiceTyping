@@ -1,5 +1,6 @@
-import type { PacingPolicy } from "../domain";
-import type { ActiveSession } from "./session-store";
+import type { PacingPolicy, TypingSession } from "../domain";
+import { toLetterStatsView, type LetterStatsView } from "./letter-stat-view";
+import type { ActiveSession, FinalLetterStats } from "./session-store";
 
 export interface CharState {
   readonly char: string;
@@ -13,6 +14,10 @@ export interface SessionSummary {
   readonly accuracy: number;
   /** Net WPM of each word, in order. */
   readonly wpmSeries: number[];
+  /** Letters typed during the session. */
+  readonly letterStats: LetterStatsView;
+  /** Letters of every finished session, this one included. */
+  readonly lifetimeLetterStats: LetterStatsView;
 }
 
 /** Plain, serializable snapshot of the session for the UI. */
@@ -36,7 +41,8 @@ export interface SessionView {
   readonly summary?: SessionSummary;
 }
 
-export function toSessionView({ session }: ActiveSession, policy: PacingPolicy): SessionView {
+export function toSessionView(active: ActiveSession, policy: PacingPolicy): SessionView {
+  const { session } = active;
   const word = session.currentWord;
   return {
     ...(word !== undefined && { currentWord: word.text }),
@@ -49,8 +55,17 @@ export function toSessionView({ session }: ActiveSession, policy: PacingPolicy):
     liveWpm: policy.measuredWpm(session.history),
     accuracy: session.accuracy,
     finished: session.isFinished,
-    ...(session.isFinished && {
-      summary: { averageWpm: session.netWpm, accuracy: session.accuracy, wpmSeries: session.netWpmSeries },
-    }),
+    // Both are set by the validation that finishes the session.
+    ...(session.isFinished && active.letterStats !== undefined && { summary: toSummary(session, active.letterStats) }),
+  };
+}
+
+function toSummary(session: TypingSession, letterStats: FinalLetterStats): SessionSummary {
+  return {
+    averageWpm: session.netWpm,
+    accuracy: session.accuracy,
+    wpmSeries: session.netWpmSeries,
+    letterStats: toLetterStatsView(letterStats.session),
+    lifetimeLetterStats: toLetterStatsView(letterStats.lifetime),
   };
 }

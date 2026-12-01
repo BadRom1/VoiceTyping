@@ -25,7 +25,7 @@ describe("PacingPolicy", () => {
         startWpm: 30,
         minWpm: 15,
         maxWpm: 150,
-        leadMs: 600,
+        leadMs: 450,
         pauseWpm: 7,
       });
     });
@@ -129,9 +129,11 @@ describe("PacingPolicy", () => {
       // [rolling WPM, word, expected count, why]
       [30, "jardin", 5, "400 ms per character: 2 keystrokes left"],
       [60, "jardin", 4, "200 ms per character: 3 keystrokes left"],
-      [100, "jardin", 2, "120 ms per character: 5 keystrokes left"],
-      [150, "chat", 0, "80 ms per character: more keystrokes left than the word has"],
-      [30, "le", 1, "a two-letter word is announced on its first letter at the earliest"],
+      [100, "jardin", 3, "120 ms per character: 4 keystrokes left"],
+      [150, "chat", 1, "80 ms per character: the lead outlasts the word, so the first letter is waited for"],
+      [30, "le", 1, "a two-letter word is announced on its first letter"],
+      [150, "le", 1, "whatever the pace"],
+      [150, "y", 0, "a one-letter word has no letter to wait for"],
     ])("at %d WPM, announces « %s » after %d typed characters (%s)", (wpm, text, expected) => {
       expect(at(wpm).decide(Word.of(text), []).announceAtTypedCount).toBe(expected);
     });
@@ -139,18 +141,38 @@ describe("PacingPolicy", () => {
     it("gives the same thresholds from a measured history as from an exact pace", () => {
       expect(policy.decide(sixLetters, historyAt([30, 30, 30])).announceAtTypedCount).toBe(5);
       expect(policy.decide(sixLetters, historyAt([60, 60, 60])).announceAtTypedCount).toBe(4);
-      expect(policy.decide(sixLetters, historyAt([100, 100, 100])).announceAtTypedCount).toBe(2);
-      expect(policy.decide(fourLetters, historyAt([150, 150, 150])).announceAtTypedCount).toBe(0);
+      expect(policy.decide(sixLetters, historyAt([100, 100, 100])).announceAtTypedCount).toBe(3);
+      expect(policy.decide(fourLetters, historyAt([150, 150, 150])).announceAtTypedCount).toBe(1);
     });
 
     it("starts from the start WPM without history", () => {
-      // 30 WPM = 400 ms per character: 2 keystrokes (the last letter and the space) cover the 600 ms lead.
+      // 30 WPM = 400 ms per character: 2 keystrokes (the last letter and the space) cover the 450 ms lead.
       expect(policy.decide(sixLetters, []).announceAtTypedCount).toBe(5);
+    });
+
+    it("never announces a word of two letters or more before its first keystroke", () => {
+      const eager = at(150, 2000);
+      for (const text of ["le", "chat", "jardin", "anticonstitutionnellement"]) {
+        expect(eager.decide(Word.of(text), []).announceAtTypedCount, text).toBe(1);
+      }
+    });
+
+    it("is not sped up by a long word validated after a single letter", () => {
+      const long = Word.of("anticonstitutionnellement");
+      const steady = historyAt([40, 40, 40, 40]);
+      const end = steady.at(-1)?.endedAt ?? 0;
+      const cutShort: WordResult = { word: long, typed: "a", startedAt: end, endedAt: end + 300, correct: false };
+      const history = [...steady, cutShort];
+      // 4 × 5 characters in 4 × 1500 ms, then 2 characters (the letter and the space) in 300 ms.
+      expect(policy.rollingWpm(history)).toBeCloseTo((22 / 5 / 6300) * 60_000);
+      expect(policy.rollingWpm(history)).toBeLessThan(45);
+      expect(policy.decide(sixLetters, history)).toEqual(policy.decide(sixLetters, steady));
+      expect(policy.decide(sixLetters, history).announceAtTypedCount).toBe(5);
     });
 
     it("announces earlier in the word when the typist speeds up", () => {
       const slow = policy.decide(sixLetters, historyAt([30, 30, 30]));
-      const fast = policy.decide(sixLetters, historyAt([30, 30, 30, 90, 90, 90]));
+      const fast = policy.decide(sixLetters, historyAt([30, 30, 30, 90, 90, 90, 90, 90]));
       expect(fast.announceAtTypedCount).toBeLessThan(slow.announceAtTypedCount);
     });
 
@@ -173,8 +195,8 @@ describe("PacingPolicy", () => {
     });
 
     it("never goes above the maximum WPM", () => {
-      // At the 150 WPM ceiling (80 ms per character) 8 keystrokes are left, whatever the measured pace.
-      expect(policy.decide(Word.of("ordinateur"), historyAt([400, 500])).announceAtTypedCount).toBe(3);
+      // At the 150 WPM ceiling (80 ms per character) 6 keystrokes are left, whatever the measured pace.
+      expect(policy.decide(Word.of("ordinateur"), historyAt([400, 500])).announceAtTypedCount).toBe(5);
     });
 
     it("applies the configured lead", () => {
@@ -194,7 +216,7 @@ describe("PacingPolicy", () => {
 
     it("always announces before the end of the word, and never later for a faster typist", () => {
       const texts = ["y", "le", "e\u0301te\u0301", "noël", "chat", "garçon", "anticonstitutionnellement"];
-      for (const leadMs of [0, 150, 600, 2500]) {
+      for (const leadMs of [0, 150, 450, 2500]) {
         for (const text of texts) {
           const word = Word.of(text);
           let previous = Number.POSITIVE_INFINITY;
@@ -202,7 +224,7 @@ describe("PacingPolicy", () => {
             const { announceAtTypedCount } = at(wpm, leadMs).decide(word, []);
             const label = `« ${text} » at ${wpm} WPM, lead ${leadMs}`;
             expect(Number.isInteger(announceAtTypedCount), label).toBe(true);
-            expect(announceAtTypedCount, label).toBeGreaterThanOrEqual(0);
+            expect(announceAtTypedCount, label).toBeGreaterThanOrEqual(Math.min(1, word.length - 1));
             expect(announceAtTypedCount, label).toBeLessThanOrEqual(word.length - 1);
             expect(announceAtTypedCount, label).toBeLessThanOrEqual(previous);
             previous = announceAtTypedCount;

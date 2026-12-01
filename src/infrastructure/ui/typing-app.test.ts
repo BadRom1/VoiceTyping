@@ -11,6 +11,8 @@ describe("TypingApp", () => {
   let unlocks: number;
   let cancels: number;
   let app: TypingApp;
+  let confirmations: string[];
+  let confirmAnswer: boolean;
 
   const press = (key: string) => document.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
   const type = (text: string) => {
@@ -26,6 +28,12 @@ describe("TypingApp", () => {
       view,
       startSession: harness.startSession,
       onKeystroke: harness.onKeystroke,
+      getLetterStats: harness.getLetterStats,
+      resetLetterStats: harness.resetLetterStats,
+      confirm: (message) => {
+        confirmations.push(message);
+        return confirmAnswer;
+      },
       wordCount,
       unlock: () => {
         unlocks += 1;
@@ -46,6 +54,8 @@ describe("TypingApp", () => {
     view = new AppView(root, { showNext: false });
     unlocks = 0;
     cancels = 0;
+    confirmations = [];
+    confirmAnswer = true;
   });
 
   afterEach(() => {
@@ -298,6 +308,192 @@ describe("TypingApp", () => {
       text.click();
       expect(document.activeElement).not.toBe(view.input);
       document.getSelection()?.removeAllRanges();
+    });
+  });
+
+  describe("letter statistics", () => {
+    const STORED = {
+      version: 1,
+      letters: {
+        z: { attempts: 8, errors: 4, timedHits: 0, totalMs: 0 },
+        e: { attempts: 20, errors: 0, timedHits: 10, totalMs: 1500 },
+      },
+    };
+    const details = () => root.querySelector<HTMLDetailsElement>("details.letters-home") as HTMLDetailsElement;
+    const homeLetters = () => Array.from(details().querySelectorAll(".tile-letter"), (node) => node.textContent);
+    const summaryLetters = () =>
+      Array.from(root.querySelectorAll('[data-screen="summary"] .tile-letter'), (node) => node.textContent);
+    const scopeButton = (index: number) =>
+      root.querySelectorAll<HTMLButtonElement>(".letters .scope-button")[index] as HTMLButtonElement;
+    const resetButton = () => root.querySelector<HTMLButtonElement>("button.reset-stats") as HTMLButtonElement;
+    const enterOn = (target: Element) => {
+      const event = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+      target.dispatchEvent(event);
+      return event;
+    };
+    const pointerClick = (target: Element) => target.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+
+    function finishSession(): void {
+      press("Enter");
+      type("le ");
+    }
+
+    it("shows no statistics on the home screen before any finished session", () => {
+      start();
+      expect(details().hidden).toBe(true);
+    });
+
+    it("shows the stored lifetime statistics on the home screen", () => {
+      harness.letterStatsStore.data = STORED;
+      start();
+      expect(details().hidden).toBe(false);
+      expect(homeLetters()).toEqual(["e", "z"]);
+    });
+
+    it("shows the letters of the session on the summary, and the lifetime ones on demand", () => {
+      harness.letterStatsStore.data = STORED;
+      start(1);
+      finishSession();
+      expect(summaryLetters()).toEqual(["e", "l"]);
+      scopeButton(1).click();
+      expect(summaryLetters()).toEqual(["e", "l", "z"]);
+    });
+
+    it("brings the new total to the home screen after a session", () => {
+      start(1);
+      finishSession();
+      press("Escape");
+      expect(screen()).toBe("home");
+      expect(details().hidden).toBe(false);
+      expect(homeLetters()).toEqual(["e", "l"]);
+    });
+
+    it("does not record a session abandoned with Escape", () => {
+      start();
+      press("Enter");
+      type("le é");
+      press("Escape");
+      expect(details().hidden).toBe(true);
+      expect(harness.letterStatsStore.saved).toEqual([]);
+    });
+
+    it("does not restart the session when Enter activates a scope button", () => {
+      start(1);
+      finishSession();
+      scopeButton(1).focus();
+      const event = enterOn(scopeButton(1));
+      // Left alone, so that the browser turns it into a click on the button.
+      expect(event.defaultPrevented).toBe(false);
+      expect(screen()).toBe("summary");
+      expect(unlocks).toBe(1);
+      expect(harness.speech.spoken).toEqual(["le"]);
+      expect(document.activeElement).toBe(scopeButton(1));
+    });
+
+    it("keeps the focus on a scope button activated from the keyboard", () => {
+      start(1);
+      finishSession();
+      scopeButton(1).focus();
+      // A click with a detail of 0 is what Enter or Space produce on a button.
+      scopeButton(1).dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 0 }));
+      expect(scopeButton(1).getAttribute("aria-pressed")).toBe("true");
+      expect(document.activeElement).toBe(scopeButton(1));
+    });
+
+    it("gives the keyboard back to the input after a pointer click on a scope button, so that Enter restarts", () => {
+      start(1);
+      finishSession();
+      scopeButton(1).focus();
+      pointerClick(scopeButton(1));
+      expect(scopeButton(1).getAttribute("aria-pressed")).toBe("true");
+      expect(document.activeElement).toBe(view.input);
+      enterOn(view.input);
+      expect(screen()).toBe("typing");
+      expect(unlocks).toBe(2);
+    });
+
+    it("still leaves the summary with Escape from a scope button", () => {
+      start(1);
+      finishSession();
+      scopeButton(0).focus();
+      scopeButton(0).dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      expect(screen()).toBe("home");
+    });
+
+    it("gives the keyboard back to the input on Escape, so that Enter starts a session again", () => {
+      start(1);
+      finishSession();
+      scopeButton(1).focus();
+      enterOn(scopeButton(1));
+      scopeButton(1).dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 0 }));
+      expect(document.activeElement).toBe(scopeButton(1));
+      scopeButton(1).dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      expect(screen()).toBe("home");
+      expect(document.activeElement).toBe(view.input);
+      // Enter goes wherever the focus is: it must not land on the button of a hidden screen.
+      enterOn(document.activeElement as Element);
+      expect(screen()).toBe("typing");
+      expect(unlocks).toBe(2);
+    });
+
+    it("does not start a session when Enter folds or unfolds the statistics", () => {
+      harness.letterStatsStore.data = STORED;
+      start();
+      const summary = details().querySelector("summary") as HTMLElement;
+      summary.focus();
+      expect(enterOn(summary).defaultPrevented).toBe(false);
+      expect(screen()).toBe("home");
+      expect(unlocks).toBe(0);
+    });
+
+    it("does not start a session when Enter activates the reset button", () => {
+      harness.letterStatsStore.data = STORED;
+      start();
+      resetButton().focus();
+      expect(enterOn(resetButton()).defaultPrevented).toBe(false);
+      expect(screen()).toBe("home");
+      expect(unlocks).toBe(0);
+    });
+
+    it("still starts a session with Enter from the checkbox", () => {
+      start();
+      const checkbox = root.querySelector<HTMLInputElement>(".show-next input") as HTMLInputElement;
+      checkbox.focus();
+      enterOn(checkbox);
+      expect(screen()).toBe("typing");
+    });
+
+    it("resets the lifetime statistics once confirmed", () => {
+      harness.letterStatsStore.data = STORED;
+      start();
+      details().open = true;
+      resetButton().focus();
+      resetButton().click();
+      expect(confirmations).toEqual(["Effacer les statistiques par lettre ?"]);
+      expect(harness.letterStatsStore.data).toEqual({ version: 1, letters: {} });
+      expect(details().hidden).toBe(true);
+      expect(document.activeElement).toBe(view.input);
+      expect(screen()).toBe("home");
+    });
+
+    it("keeps the statistics when the reset is not confirmed", () => {
+      harness.letterStatsStore.data = STORED;
+      confirmAnswer = false;
+      start();
+      resetButton().click();
+      expect(confirmations).toHaveLength(1);
+      expect(harness.letterStatsStore.saved).toEqual([]);
+      expect(details().hidden).toBe(false);
+      expect(homeLetters()).toEqual(["e", "z"]);
+    });
+
+    it("no longer resets anything once stopped", () => {
+      harness.letterStatsStore.data = STORED;
+      start();
+      app.stop();
+      resetButton().click();
+      expect(confirmations).toEqual([]);
+      expect(harness.letterStatsStore.saved).toEqual([]);
     });
   });
 });

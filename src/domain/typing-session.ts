@@ -1,3 +1,4 @@
+import type { Keystroke } from "./keystroke";
 import type { Word } from "./word";
 import { netChars, netWpm, wpm, type WordResult } from "./word-result";
 
@@ -20,6 +21,11 @@ export class TypingSession {
   private typed: string[] = [];
   /** Whether the keystroke that produced each buffer position was counted as correct. */
   private typedCorrect: boolean[] = [];
+  /** Index, in the keystroke log, of the entry behind each buffer position. */
+  private typedLogIndex: number[] = [];
+  private readonly log: Keystroke[] = [];
+  /** Instant of the latest key that had an effect: character, combining mark, Backspace or validation. */
+  private lastKeyAt: number | undefined = undefined;
   private next: Word | undefined;
   private nextAnnounced = false;
   private readonly results: WordResult[] = [];
@@ -51,11 +57,6 @@ export class TypingSession {
     return this.typed.length;
   }
 
-  /** Undefined until the first keystroke of the first word, and once the session is finished. */
-  get currentWordStartedAt(): number | undefined {
-    return this.currentStartedAt;
-  }
-
   get upcoming(): Word | undefined {
     return this.next;
   }
@@ -79,6 +80,14 @@ export class TypingSession {
 
   get history(): readonly WordResult[] {
     return this.results;
+  }
+
+  /**
+   * Every typed character of the session, in order. Backspace erases nothing from it, and the
+   * validating spaces are not part of it.
+   */
+  get keystrokes(): readonly Keystroke[] {
+    return this.log;
   }
 
   get correctKeystrokes(): number {
@@ -128,7 +137,7 @@ export class TypingSession {
   /**
    * Registers typed input; each new code point in the buffer is one keystroke. Mistakes never block.
    * A combining mark that composes with the last character is not a keystroke of its own: it
-   * re-evaluates the keystroke of that position.
+   * re-evaluates the keystroke of that position, in the counters and in the log alike.
    */
   type(input: string, now: number): void {
     if (this.current === undefined) {
@@ -139,23 +148,44 @@ export class TypingSession {
       const previousCount = this.typed.length;
       this.typed = Array.from((this.buffer + char).normalize("NFC"));
       const index = this.typed.length - 1;
-      const correct = this.typed[index] === this.current.charAt(index);
+      const typed = this.typed[index];
+      if (typed === undefined) {
+        continue;
+      }
+      const expected = this.current.charAt(index);
+      const correct = typed === expected;
       if (this.typed.length > previousCount) {
         this.totalCount += 1;
-      } else if (this.typedCorrect[index] === true) {
-        this.correctCount -= 1;
+        const sincePreviousMs = this.lastKeyAt === undefined ? undefined : now - this.lastKeyAt;
+        const aligned = this.typedCorrect.slice(0, index).every(Boolean);
+        this.typedLogIndex[index] = this.log.push({ expected, typed, correct, aligned, at: now, sincePreviousMs }) - 1;
+      } else {
+        if (this.typedCorrect[index] === true) {
+          this.correctCount -= 1;
+        }
+        const logIndex = this.typedLogIndex[index];
+        const entry = logIndex === undefined ? undefined : this.log[logIndex];
+        if (logIndex !== undefined && entry !== undefined) {
+          this.log[logIndex] = { ...entry, typed, correct };
+        }
       }
       if (correct) {
         this.correctCount += 1;
       }
       this.typedCorrect[index] = correct;
+      this.lastKeyAt = now;
     }
   }
 
-  /** Removes the last typed character. Errors already counted stay counted. */
-  backspace(): void {
+  /** Removes the last typed character. Errors already counted stay counted. Ignored on an empty buffer. */
+  backspace(now: number): void {
+    if (this.typed.length === 0) {
+      return;
+    }
+    this.lastKeyAt = now;
     this.typed.pop();
     this.typedCorrect.pop();
+    this.typedLogIndex.pop();
   }
 
   /** Validates the current word (space key). Ignored on an empty buffer. */
@@ -178,6 +208,8 @@ export class TypingSession {
     this.currentStartedAt = this.current === undefined ? undefined : now;
     this.typed = [];
     this.typedCorrect = [];
+    this.typedLogIndex = [];
+    this.lastKeyAt = now;
     this.next = undefined;
     this.nextAnnounced = false;
   }

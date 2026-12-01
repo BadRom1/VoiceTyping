@@ -27,7 +27,11 @@ export class StartSession {
     if (upcoming !== undefined) {
       session.setUpcoming(upcoming);
     }
-    const active: ActiveSession = { session, decision: policy.decide(firstWord, session.history) };
+    const active: ActiveSession = {
+      session,
+      decision: policy.decide(firstWord, session.history),
+      letterStats: undefined,
+    };
     store.current = active;
     speech.speak(firstWord.text);
     announceUpcomingIfDue(active, speech);

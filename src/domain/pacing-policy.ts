@@ -30,14 +30,14 @@ export const DEFAULT_PACING_CONFIG: PacingConfig = Object.freeze({
   startWpm: 30,
   minWpm: 15,
   maxWpm: 150,
-  leadMs: 600,
+  leadMs: 450,
   pauseWpm: 7,
 });
 
 export interface PacingDecision {
   /**
    * Typed-character count of the current word from which the next word is announced: always before
-   * the end of the word, and 0 when it must be announced without waiting for a keystroke.
+   * the end of the word and never before its first keystroke, except for a one-letter word (0).
    */
   readonly announceAtTypedCount: number;
 }
@@ -75,14 +75,16 @@ export class PacingPolicy {
   /**
    * Places the announcement `leadMs` before the expected end of the current word, counted in
    * keystrokes at the rolling pace: a slow typist hears the next word late in the current one, a
-   * fast typist earlier. Progress alone triggers it, never elapsed time.
+   * fast typist earlier, but never before the first keystroke of a word of two letters or more.
+   * Progress alone triggers it, never elapsed time.
    */
   decide(currentWord: Word, history: readonly WordResult[]): PacingDecision {
     const lastCount = Math.max(0, currentWord.length - 1);
     const msPerChar = MS_PER_MINUTE / (CHARS_PER_STANDARD_WORD * this.rollingWpm(history));
     // Keystrokes still to come, validating space included, when the announcement starts.
     const remaining = Math.ceil(this.config.leadMs / msPerChar - ROUNDING_TOLERANCE);
-    const announceAtTypedCount = Math.min(lastCount, Math.max(0, currentWord.length + 1 - remaining));
+    const firstCount = Math.min(1, lastCount);
+    const announceAtTypedCount = Math.min(lastCount, Math.max(firstCount, currentWord.length + 1 - remaining));
     return { announceAtTypedCount };
   }
 }
