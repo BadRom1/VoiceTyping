@@ -12,7 +12,7 @@ Application locale, sans serveur ni compte, sans framework UI.
 
 - Node.js 24 ou plus récent (le script de génération des clips, en TypeScript, s'exécute sans build) et pnpm
 - Un navigateur récent (Firefox ou Chromium)
-- Facultatif, pour la voix Piper : Python 3.9 ou plus récent
+- Facultatif, pour la voix Piper : Python 3.9 ou plus récent, et ffmpeg avec l'encodeur libopus
 
 ## Installer, lancer, tester
 
@@ -27,7 +27,7 @@ pnpm preview      # sert dist/ en local
 
 `dist/` doit être servi par un serveur HTTP (`pnpm preview` ou n'importe quel serveur statique) : la page ne fonctionne pas ouverte en `file://`. Pour le mode Piper, génère les clips **avant** `pnpm build` : ils sont copiés depuis `public/clips/`.
 
-Clavier : **Entrée** pour commencer ou recommencer, **espace** pour valider un mot, **Échap** pour abandonner. Tab atteint le choix du mode, celui de la disposition et les boutons de niveau, puis les boutons des statistiques, les bascules des lettres exclues et la case « afficher le mot à venir » ; sur un bouton, Entrée l'actionne au lieu de lancer une session. Sur un bouton radio ou la case à cocher, Entrée lance la session et les flèches changent le choix.
+Clavier : **Entrée** pour commencer ou recommencer, **espace** pour valider un mot, **Échap** pour abandonner. Tab atteint le choix du mode, celui de la disposition et les boutons de niveau, puis les boutons des statistiques, les bascules des lettres exclues, les liens des crédits et la case « afficher le mot à venir » ; sur un bouton ou un lien, Entrée l'actionne au lieu de lancer une session. Sur un bouton radio ou la case à cocher, Entrée lance la session et les flèches changent le choix.
 
 Pendant la session, le WPM affiché est le WPM glissant brut, mis à jour à chaque validation (0 pendant le premier mot). Le résumé final donne le WPM net.
 
@@ -163,10 +163,10 @@ Ce n'est pas une mesure acoustique : rien n'est capté au micro. La latence rée
 
 ### Installer Piper (Ubuntu)
 
-Dans un environnement virtuel Python placé dans `.venv`, à la racine du dépôt :
+Piper s'installe dans un environnement virtuel Python placé dans `.venv`, à la racine du dépôt ; ffmpeg, qui encode les clips en Opus, vient du système :
 
 ```sh
-sudo apt install python3-venv
+sudo apt install python3-venv ffmpeg
 python3 -m venv .venv
 .venv/bin/pip install piper-tts
 .venv/bin/python -m piper.download_voices fr_FR-siwis-medium --data-dir .piper-voices
@@ -180,12 +180,19 @@ La dernière commande télécharge la voix française (environ 60 Mo) dans `.pip
 pnpm generate-clips
 ```
 
-Le script écrit un fichier `.wav` par mot de `src/infrastructure/words/mots.json` dans `public/clips/`, ainsi que `manifest.json`. Ouvre ensuite l'application avec `?speech=piper`.
+Le script écrit un fichier `.opus` par mot de `src/infrastructure/words/mots.json` dans `public/clips/`, ainsi que `manifest.json`. Ouvre ensuite l'application avec `?speech=piper`.
+
+Chaque mot est synthétisé par Piper en WAV, puis encodé par ffmpeg en **Opus** (conteneur Ogg, mono, 32 kb/s) ; le WAV intermédiaire est supprimé. Les 1000 clips pèsent environ 3 Mo, contre 36 Mo en WAV.
 
 - Reprise : relancer la commande ne génère que les clips manquants (une interruption par Ctrl-C conserve ceux déjà faits) ; `--force` régénère tout.
+- Après une interruption ou une erreur en cours de route, le dossier ne garde que des clips complets, tous listés dans le manifest : les fichiers intermédiaires (`.part`, `.wav`) sont supprimés avant la sortie.
 - `--concurrency N` : nombre de processus Piper (par défaut la moitié des CPU).
 - Le code de sortie est non nul si des mots ont échoué ; ils sont listés.
 - Les clips des mots retirés de la liste sont supprimés.
+- Un dossier rempli par une ancienne version du script (clips `.wav`) est migré tout seul : tous les clips sont régénérés en Opus et les `.wav` supprimés.
+- Sans ffmpeg, ou avec un ffmpeg sans libopus, le script s'arrête avant toute synthèse, sans toucher au dossier (ni le créer s'il n'existe pas).
+
+**Compatibilité.** Les clips sont décodés par Web Audio (`decodeAudioData`). Firefox et Chromium décodent l'Ogg/Opus ; Safari seulement dans ses versions récentes (non testé ici). Un navigateur qui ne sait pas décoder un clip lit le mot avec sa propre synthèse vocale, comme pour un clip manquant.
 
 Si des clips manquent, l'application l'indique et lit les mots concernés avec la synthèse du navigateur.
 
@@ -196,6 +203,7 @@ Réglages par variables d'environnement :
 | `PIPER_PYTHON`   | `.venv/bin/python` s'il existe, sinon `python3` | Interpréteur Python disposant du module `piper` |
 | `PIPER_VOICE`    | `fr_FR-siwis-medium`                            | Nom de la voix, ou chemin d'un fichier `.onnx`  |
 | `PIPER_DATA_DIR` | `.piper-voices`                                 | Dossier contenant les voix téléchargées         |
+| `FFMPEG`         | `ffmpeg`                                        | Exécutable ffmpeg, compilé avec libopus         |
 
 Exemple avec une autre voix (tous les clips sont alors régénérés) :
 
@@ -203,6 +211,24 @@ Exemple avec une autre voix (tous les clips sont alors régénérés) :
 .venv/bin/python -m piper.download_voices fr_FR-tom-medium --data-dir .piper-voices
 env PIPER_VOICE=fr_FR-tom-medium pnpm generate-clips
 ```
+
+Une autre voix a sa propre licence et son propre jeu de données : avant de publier ses clips, vérifie-les et adapte les [crédits](#crédits-et-licences), dans ce fichier et dans `src/infrastructure/ui/voice-credit.ts`.
+
+## Déploiement (GitHub Pages)
+
+Le workflow `.github/workflows/deploy.yml` publie le site à chaque `push` sur `main`. Une seule chose est à faire à la main, une fois : dans les réglages du dépôt, **Settings → Pages → Build and deployment → Source : « GitHub Actions »**.
+
+Trois jobs s'enchaînent :
+
+1. `test` : `pnpm install --frozen-lockfile`, `pnpm typecheck`, `pnpm test`. S'il échoue, rien n'est publié.
+2. `build` : installe Piper (`piper-tts`, version épinglée dans le workflow) et ffmpeg, télécharge la voix, lance `pnpm generate-clips`, puis `pnpm build` avec comme base Vite le chemin du site fourni par `actions/configure-pages` (`/VoiceTyping/` pour un site de projet), et envoie `dist/` comme artefact Pages.
+3. `deploy` : publie cet artefact dans l'environnement `github-pages`.
+
+Les clips ne sont pas dans le dépôt : ils sont **régénérés en CI et mis en cache**. La clé du cache dépend de tout ce qui les détermine : la liste de mots, les scripts de génération, la voix et la version de Piper. Tant que rien de cela ne change, les clips sont repris du cache et la génération n'a rien à faire. Si seule la liste de mots change, les clips de la liste précédente sont repris et seuls les nouveaux mots sont synthétisés. La voix (environ 60 Mo) a son propre cache.
+
+Lancement manuel : onglet **Actions → Déploiement GitHub Pages → Run workflow**, ou `gh workflow run deploy.yml`. Deux déploiements ne tournent jamais en même temps, et un déploiement en cours n'est pas annulé par le suivant.
+
+Pour reproduire en local le build d'un site de projet : `pnpm build --base=/VoiceTyping/`.
 
 ## Architecture
 
@@ -219,7 +245,7 @@ Architecture hexagonale en trois couches, dans `src/` :
 - `src/architecture.test.ts` échoue si le domaine ou l'application importe l'infrastructure, un paquet, ou utilise une globale du navigateur, de l'horloge ou du hasard (`document`, `fetch`, `Date`, `Math.random`…) ;
 - `tsconfig.core.json` compile ces deux couches sans la bibliothèque DOM : y utiliser une API du navigateur est une erreur de type.
 
-`scripts/` contient la génération des clips : `generate-clips.ts`, sa logique pure testée (`clip-plan.ts`) et `piper_batch.py`.
+`scripts/` contient la génération des clips : `generate-clips.ts` (qui pilote Piper puis ffmpeg), sa logique pure testée (`clip-plan.ts`) et `piper_batch.py`.
 
 ## Choix techniques
 
@@ -253,8 +279,18 @@ Architecture hexagonale en trois couches, dans `src/` :
 - **Saisie par évènements `input` et de composition**, pas par `keydown` : indispensable pour les touches mortes (^ ¨) du clavier AZERTY. Seule exception, Backspace est aussi lu sur `keydown`, car le champ de saisie est toujours vide et tous les navigateurs ne signalent pas une suppression sur un champ vide.
 - **Homophones retirés de la liste.** Les mots sont dictés sans contexte : la liste ne garde qu'un représentant par groupe d'homophones (« ou » sans « où », « vers » sans « vert » ni « verre ») et aucun mot à prononciation ambiguë (« fils », « plus »). La table des groupes est dans `src/infrastructure/words/homophones.ts` et un test la fait respecter.
 - **Clips nommés par hash du mot** (12 premiers caractères hexadécimaux du SHA-1) : aucun accent dans les URL, et un fichier ne peut jamais contenir un autre mot que le sien, même si la liste change. Le manifest associe chaque mot à son fichier ; seul un clip qu'il référence, avec la même voix, est conservé à la reprise.
+- **Clips en Opus, 32 kb/s mono.** Un mot isolé dure moins d'une seconde : en Opus il pèse 3 ko en moyenne, onze fois moins qu'en WAV, pour une voix qui reste nette. C'est ce qui rend le site publiable (3 Mo de clips au lieu de 36) et le préchargement quasi instantané. Piper ne sait écrire que du WAV : ffmpeg l'encode ensuite, un processus par clip, dans la même file que la synthèse. Le conteneur est forcé (`-f ogg`), car le clip est écrit sous un nom provisoire (`.part`) puis renommé, et ffmpeg déduirait sinon le format de cette extension. Côté navigateur rien ne dépend du format : l'adaptateur passe les octets à `decodeAudioData`. Limite assumée : pas de variante pour les navigateurs sans Ogg/Opus, qui retombent sur leur synthèse vocale.
+- **Clip valide = plus de 512 octets.** Pour une entrée sans audio, ffmpeg écrit les seuls en-têtes Ogg (environ 140 octets) et sort avec le code 0 : le code de sortie ne suffit pas. À 32 kb/s, 512 octets ne contiennent pas un dixième de seconde de son, et le plus court clip de la liste en fait 1400. Le WAV de Piper est contrôlé lui aussi (plus que son en-tête de 44 octets) avant d'être encodé.
 - **Préchargement par lookahead de 3 mots** : les mots sont tirés d'avance et leurs clips décodés avant d'être annoncés, y compris le tout premier. Les clips décodés restent en mémoire sans limite : mille clips courts y tiennent.
 - **Repli par mot** : un mot sans clip, ou dont le clip ne se charge pas, est lu par la synthèse du navigateur ; le chargement est retenté la fois suivante.
 - **File audio sans dérive.** Les silences de début et de fin de chaque clip sont sautés à la lecture, et un mot en retard sur le précédent est lu plus vite (jusqu'à 1,6 fois, plafond atteint à 600 ms de retard). Échap et un redémarrage coupent la voix ; une annonce ne coupe jamais la précédente.
 - **Script batch Python** : `piper_batch.py` importe la bibliothèque `piper` et charge le modèle une seule fois par processus, au lieu d'une fois par mot avec la commande `piper`.
-- **Piper est sous licence GPL-3.0.** La bibliothèque n'est utilisée que par ce script de génération, hors ligne : elle n'est ni importée par l'application ni distribuée avec elle. Seuls les clips produits sont servis.
+- **Piper est sous licence GPL-3.0.** La bibliothèque n'est utilisée que par ce script de génération, hors ligne (ou en CI) : elle n'est ni importée par l'application ni distribuée avec elle. Seuls les clips produits sont servis ; leur licence est celle de la voix, voir [Crédits et licences](#crédits-et-licences).
+- **Crédit de la voix dans la page.** L'attribution exigée par la licence CC BY 4.0 doit accompagner les clips, et le README n'est pas déployé : une ligne en pied de l'écran d'accueil nomme la voix, le jeu de données (avec un lien) et la licence.
+- **Clips générés en CI plutôt que versionnés.** 3 Mo de binaires régénérables n'ont rien à faire dans l'historique git : le workflow de déploiement les produit et les garde en cache, avec une clé qui couvre tout ce qui les détermine.
+
+## Crédits et licences
+
+- **Voix.** Les clips sont synthétisés avec la voix Piper `fr_FR-siwis-medium`, distribuée par [rhasspy/piper-voices](https://huggingface.co/rhasspy/piper-voices) sous licence MIT. Elle a été entraînée sur [The SIWIS French Speech Synthesis Database](https://datashare.ed.ac.uk/handle/10283/2353) (Junichi Yamagishi, Pierre-Edouard Honnet, Philip Garner, Alexandros Lazaridis ; Université d'Édimbourg et Idiap, 2017), publiée sous licence [Creative Commons Attribution 4.0 International (CC BY 4.0)](https://creativecommons.org/licenses/by/4.0/deed.fr). Cette licence autorise la redistribution des clips, à condition de créditer le jeu de données : c'est l'objet de ce paragraphe et de la ligne de crédit affichée au bas de l'écran d'accueil du site.
+- **Piper.** Le synthétiseur ([`piper-tts`](https://github.com/OHF-Voice/piper1-gpl)) est sous licence GPL-3.0. Il ne sert qu'à générer les clips et n'est pas distribué avec le site.
+- **ffmpeg et libopus** encodent les clips ; eux non plus ne sont pas distribués avec le site.

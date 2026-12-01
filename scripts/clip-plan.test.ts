@@ -6,11 +6,14 @@ import {
   clipFileName,
   defaultConcurrency,
   failedWords,
+  ffmpegArgs,
   isValidClipSize,
+  isValidWavSize,
   parseArgs,
   planClips,
   resolveSettings,
   staleFiles,
+  wavFileName,
 } from "./clip-plan.ts";
 
 describe("parseArgs", () => {
@@ -54,6 +57,7 @@ describe("resolveSettings", () => {
   it("defaults to the venv Python when there is one", () => {
     expect(resolveSettings({}, root, true)).toEqual({
       python: "/repo/.venv/bin/python",
+      ffmpeg: "ffmpeg",
       voice: "fr_FR-siwis-medium",
       dataDir: "/repo/.piper-voices",
       modelPath: "/repo/.piper-voices/fr_FR-siwis-medium.onnx",
@@ -66,9 +70,10 @@ describe("resolveSettings", () => {
   });
 
   it("reads the environment", () => {
-    const env = { PIPER_PYTHON: "/usr/bin/python3.12", PIPER_VOICE: "fr_FR-tom-medium", PIPER_DATA_DIR: "voices" };
+    const env = { PIPER_PYTHON: "/usr/bin/python3.12", PIPER_VOICE: "fr_FR-tom-medium", PIPER_DATA_DIR: "voices", FFMPEG: "/opt/ffmpeg/bin/ffmpeg" };
     expect(resolveSettings(env, root, true)).toEqual({
       python: "/usr/bin/python3.12",
+      ffmpeg: "/opt/ffmpeg/bin/ffmpeg",
       voice: "fr_FR-tom-medium",
       dataDir: "/repo/voices",
       modelPath: "/repo/voices/fr_FR-tom-medium.onnx",
@@ -77,7 +82,7 @@ describe("resolveSettings", () => {
   });
 
   it("ignores empty variables", () => {
-    expect(resolveSettings({ PIPER_PYTHON: "", PIPER_VOICE: "", PIPER_DATA_DIR: "" }, root, false)).toEqual(
+    expect(resolveSettings({ PIPER_PYTHON: "", PIPER_VOICE: "", PIPER_DATA_DIR: "", FFMPEG: "" }, root, false)).toEqual(
       resolveSettings({}, root, false),
     );
   });
@@ -94,8 +99,8 @@ describe("resolveSettings", () => {
 
 describe("clipFileName", () => {
   it("is the first 12 hex digits of the SHA-1 of the word, in plain ASCII", () => {
-    expect(clipFileName("abc")).toBe("a9993e364706.wav");
-    expect(clipFileName("été")).toMatch(/^[0-9a-f]{12}\.wav$/);
+    expect(clipFileName("abc")).toBe("a9993e364706.opus");
+    expect(clipFileName("été")).toMatch(/^[0-9a-f]{12}\.opus$/);
   });
 
   it("depends on the word only, so editing the list never shifts a clip to another word", () => {
@@ -134,11 +139,43 @@ describe("buildClipManifest", () => {
   });
 });
 
-describe("isValidClipSize", () => {
+describe("wavFileName", () => {
+  it("names the intermediate WAV after its clip", () => {
+    expect(wavFileName("a9993e364706.opus")).toBe("a9993e364706.wav");
+  });
+});
+
+describe("isValidWavSize", () => {
   it("rejects an empty file and a WAV header without audio", () => {
+    expect(isValidWavSize(0)).toBe(false);
+    expect(isValidWavSize(44)).toBe(false);
+    expect(isValidWavSize(45)).toBe(true);
+  });
+});
+
+describe("isValidClipSize", () => {
+  it("rejects an empty file and the Ogg headers ffmpeg writes for an input without audio", () => {
     expect(isValidClipSize(0)).toBe(false);
-    expect(isValidClipSize(44)).toBe(false);
-    expect(isValidClipSize(45)).toBe(true);
+    expect(isValidClipSize(136)).toBe(false);
+    expect(isValidClipSize(512)).toBe(false);
+  });
+
+  it("accepts the shortest real clip: a third of a second at 32 kb/s", () => {
+    expect(isValidClipSize(513)).toBe(true);
+    expect(isValidClipSize(1547)).toBe(true);
+  });
+});
+
+describe("ffmpegArgs", () => {
+  it("encodes mono Opus at 32 kb/s in an Ogg container, whatever the extension of the output", () => {
+    const args = ffmpegArgs("/clips/a.wav", "/clips/a.opus.part");
+    expect(args.join(" ")).toContain("-i /clips/a.wav");
+    expect(args.join(" ")).toContain("-c:a libopus -b:a 32k -ac 1 -f ogg");
+    expect(args.at(-1)).toBe("/clips/a.opus.part");
+  });
+
+  it("never waits for the keyboard nor asks before overwriting", () => {
+    expect(ffmpegArgs("in.wav", "out")).toEqual(expect.arrayContaining(["-nostdin", "-y"]));
   });
 });
 
@@ -212,7 +249,13 @@ describe("failedWords", () => {
 describe("staleFiles", () => {
   it("lists the clips no manifest entry points to, and the partial files", () => {
     const manifest = buildClipManifest(["le"], "voix");
-    const files = [clipFileName("le"), "0001.wav", `${clipFileName("été")}.part`, "manifest.json", ".gitkeep", "notes.txt"];
-    expect(staleFiles(files, manifest)).toEqual(["0001.wav", `${clipFileName("été")}.part`]);
+    const files = [clipFileName("le"), "0001.opus", `${clipFileName("été")}.part`, "manifest.json", ".gitkeep", "notes.txt"];
+    expect(staleFiles(files, manifest)).toEqual(["0001.opus", `${clipFileName("été")}.part`]);
+  });
+
+  it("lists every WAV: clips of the former format and intermediate files left by an interruption", () => {
+    const manifest = buildClipManifest(["le"], "voix");
+    const files = [clipFileName("le"), wavFileName(clipFileName("le")), "0001.wav"];
+    expect(staleFiles(files, manifest)).toEqual([wavFileName(clipFileName("le")), "0001.wav"]);
   });
 });

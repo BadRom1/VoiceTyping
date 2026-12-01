@@ -1,6 +1,7 @@
-// Generates one Piper .wav per word of the list, plus the manifest the app reads.
+// Generates one Opus clip per word of the list (synthesized by Piper as WAV, encoded by ffmpeg),
+// plus the manifest the app reads.
 // Usage: pnpm generate-clips [--force] [--concurrency N]
-import { spawn, type ChildProcessByStdio } from "node:child_process";
+import { spawn, type ChildProcess, type ChildProcessByStdio } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -13,17 +14,22 @@ import {
   buildClipManifest,
   defaultConcurrency,
   failedWords,
+  ffmpegArgs,
+  isClipFileName,
   isValidClipSize,
+  isValidWavSize,
   parseArgs,
   planClips,
   resolveSettings,
   staleFiles,
+  wavFileName,
   type ClipJob,
 } from "./clip-plan.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const BATCH_SCRIPT = join(ROOT, "scripts", "piper_batch.py");
 const README_HINT = "Voir la section « Installer Piper » du README.md.";
+const EMPTY_CLIP = "clip vide (aucun son)";
 const MANIFEST_EVERY = 50;
 const SIGNALS = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 } as const;
 
@@ -33,7 +39,7 @@ const HELP = `Usage : pnpm generate-clips [options]
   --concurrency N    nombre de processus Piper (défaut : nombre de CPU / 2)
   --help             affiche cette aide
 
-Variables d'environnement : PIPER_PYTHON, PIPER_VOICE, PIPER_DATA_DIR (voir le README).`;
+Variables d'environnement : PIPER_PYTHON, PIPER_VOICE, PIPER_DATA_DIR, FFMPEG (voir le README).`;
 
 /** A failure explained to the user in plain words: exit code 1, no stack trace. */
 class FatalError extends Error {}
@@ -65,11 +71,89 @@ function readWords(file: string): string[] {
   return words as string[];
 }
 
-function isValidClip(file: string): boolean {
+function hasValidSize(file: string, isValid: (bytes: number) => boolean): boolean {
   try {
-    return isValidClipSize(statSync(file).size);
+    return isValid(statSync(file).size);
   } catch {
     return false;
+  }
+}
+
+const isValidClip = (file: string): boolean => hasValidSize(file, isValidClipSize);
+const isValidWav = (file: string): boolean => hasValidSize(file, isValidWavSize);
+
+/** Fails, in one line, unless `ffmpeg` can be run and has the libopus encoder. */
+function checkFfmpeg(ffmpeg: string, env: NodeJS.ProcessEnv): Promise<void> {
+  return new Promise((resolveCheck, rejectCheck) => {
+    const child = spawn(ffmpeg, ["-hide_banner", "-encoders"], { env, stdio: ["ignore", "pipe", "ignore"] });
+    let encoders = "";
+    child.stdout.setEncoding("utf8").on("data", (chunk: string) => (encoders += chunk));
+    child.on("error", (error: NodeJS.ErrnoException) => {
+      rejectCheck(
+        new FatalError(
+          error.code === "ENOENT"
+            ? `ffmpeg introuvable : « ${ffmpeg} » (variable FFMPEG) ; installe-le avec sudo apt install ffmpeg. ${README_HINT}`
+            : `Impossible de lancer « ${ffmpeg} » : ${error.message}`,
+        ),
+      );
+    });
+    child.on("close", () => {
+      if (/\blibopus\b/.test(encoders)) {
+        resolveCheck();
+      } else {
+        rejectCheck(new FatalError(`« ${ffmpeg} » ne sait pas encoder en Opus : il faut un ffmpeg compilé avec libopus. ${README_HINT}`));
+      }
+    });
+  });
+}
+
+/** Encodes the WAV files into Opus clips, one ffmpeg process per clip. */
+class OpusEncoder {
+  private readonly ffmpeg: string;
+  private readonly env: NodeJS.ProcessEnv;
+  private readonly running = new Set<ChildProcess>();
+
+  constructor(ffmpeg: string, env: NodeJS.ProcessEnv) {
+    this.ffmpeg = ffmpeg;
+    this.env = env;
+  }
+
+  /**
+   * Written next to its destination then renamed: no truncated clip is left behind.
+   * Resolves to the reason of the failure, or to undefined once the clip is in place.
+   */
+  encode(wav: string, out: string): Promise<string | undefined> {
+    const partial = `${out}.part`;
+    return new Promise((resolveJob) => {
+      const child = spawn(this.ffmpeg, ffmpegArgs(wav, partial), { env: this.env, stdio: ["ignore", "ignore", "pipe"] });
+      this.running.add(child);
+      let stderr = "";
+      child.stderr.setEncoding("utf8").on("data", (chunk: string) => (stderr += chunk));
+      const fail = (reason: string) => {
+        rmSync(partial, { force: true });
+        resolveJob(reason);
+      };
+      child.on("error", (error) => {
+        this.running.delete(child);
+        fail(`ffmpeg : ${error.message}`);
+      });
+      child.on("close", (code) => {
+        this.running.delete(child);
+        if (code !== 0) {
+          const lastLine = stderr.trim().split("\n").at(-1) ?? "";
+          fail(`ffmpeg (code ${code})${lastLine === "" ? "" : ` : ${lastLine}`}`);
+        } else if (!isValidClip(partial)) {
+          fail(EMPTY_CLIP);
+        } else {
+          renameSync(partial, out);
+          resolveJob(undefined);
+        }
+      });
+    });
+  }
+
+  stop(): void {
+    this.running.forEach((child) => child.kill());
   }
 }
 
@@ -193,8 +277,9 @@ async function run(options: GenerateOptions): Promise<number> {
     );
   }
 
-  mkdirSync(outDir, { recursive: true });
-  const validFiles = new Set(readdirSync(outDir).filter((name) => name.endsWith(".wav") && isValidClip(join(outDir, name))));
+  // The folder is only created once ffmpeg is known to work, or when there is nothing to generate.
+  const present = existsSync(outDir) ? readdirSync(outDir) : [];
+  const validFiles = new Set(present.filter((name) => isClipFileName(name) && isValidClip(join(outDir, name))));
   const { jobs, reused } = planClips({
     words,
     voice: settings.voice,
@@ -209,7 +294,10 @@ async function run(options: GenerateOptions): Promise<number> {
     writeManifest(manifestFile, manifest);
     return manifest;
   };
-  /** Ends a run: final manifest, then removal of the clips it does not list and of partial files. */
+  /**
+   * Ends a run, done or cut short: manifest of the clips made so far, then removal of the clips it
+   * does not list, of the partial files and of the WAV files. Synchronous: it runs on a signal too.
+   */
   const finish = (): void => {
     const manifest = saveManifest();
     for (const name of staleFiles(readdirSync(outDir), manifest)) {
@@ -218,25 +306,35 @@ async function run(options: GenerateOptions): Promise<number> {
   };
 
   log(`${words.length} mots, ${reused.length} clips déjà présents, ${jobs.length} à générer (voix ${settings.voice}).`);
-  // Written before any file is overwritten: the manifest never lists a clip being regenerated.
-  saveManifest();
   if (jobs.length === 0) {
+    mkdirSync(outDir, { recursive: true });
     finish();
     log(`Rien à faire. Manifest : ${manifestFile}`);
     return 0;
   }
+  // Checked before anything is written or synthesized: without ffmpeg the folder is left as it is.
+  await checkFfmpeg(settings.ffmpeg, options.env);
+  mkdirSync(outDir, { recursive: true });
+  // Written before any file is overwritten: the manifest never lists a clip being regenerated.
+  saveManifest();
 
   const workerCount = Math.min(args.concurrency ?? defaultConcurrency(availableParallelism()), jobs.length);
   const workers = Array.from({ length: workerCount }, () => new PiperWorker(settings.python, settings.modelPath, options.env));
+  const encoder = new OpusEncoder(settings.ffmpeg, options.env);
   const signals = options.signals ?? process;
   const exit = options.exit ?? ((code) => process.exit(code));
   let interrupted = false;
-  // Keeps the clips generated so far usable, and the next run able to resume.
+  const stop = (): void => {
+    workers.forEach((worker) => worker.stop());
+    encoder.stop();
+  };
+  // Keeps the clips generated so far usable, and the next run able to resume. Nothing can be left
+  // to a callback: the process exits before any of them runs.
   const handlers = (Object.keys(SIGNALS) as (keyof typeof SIGNALS)[]).map((signal) => {
     const handler = () => {
       interrupted = true;
-      workers.forEach((worker) => worker.stop());
-      saveManifest();
+      stop();
+      finish();
       logError(`\nInterrompu (${signal}) : ${succeeded.size} clips conservés, relance la commande pour reprendre.`);
       exit(SIGNALS[signal]);
     };
@@ -258,12 +356,18 @@ async function run(options: GenerateOptions): Promise<number> {
     await Promise.all(
       workers.map(async (worker) => {
         for (let job = queue.shift(); job !== undefined && !interrupted; job = queue.shift()) {
-          const out = join(outDir, job.file);
-          const result = await worker.synthesize(job.word, out);
-          if (result.ok && isValidClip(out)) {
+          const wav = join(outDir, wavFileName(job.file));
+          const result = await worker.synthesize(job.word, wav);
+          const error = !result.ok
+            ? (result.error ?? "synthèse impossible")
+            : isValidWav(wav)
+              ? await encoder.encode(wav, join(outDir, job.file))
+              : EMPTY_CLIP;
+          rmSync(wav, { force: true });
+          if (error === undefined) {
             succeeded.add(job.word);
           } else {
-            errors.set(job.word, result.error ?? "clip vide (en-tête WAV sans audio)");
+            errors.set(job.word, error);
           }
           done += 1;
           if (done % MANIFEST_EVERY === 0 && !interrupted) {
@@ -276,8 +380,18 @@ async function run(options: GenerateOptions): Promise<number> {
     if (process.stdout.isTTY && options.log === undefined) {
       process.stdout.write("\n");
     }
+  } catch (error) {
+    stop();
+    if (!interrupted) {
+      try {
+        finish();
+      } catch {
+        // The error that stopped the run is the one to report.
+      }
+    }
+    throw error;
   } finally {
-    workers.forEach((worker) => worker.stop());
+    stop();
     handlers.forEach(([signal, handler]) => signals.removeListener(signal, handler));
   }
   if (interrupted) {
@@ -286,7 +400,7 @@ async function run(options: GenerateOptions): Promise<number> {
 
   finish();
   const failed = failedWords(jobs, succeeded);
-  log(`${jobs.length - failed.length} clips générés dans ${outDir} (${workerCount} processus Piper).`);
+  log(`${jobs.length - failed.length} clips Opus générés dans ${outDir} (${workerCount} processus Piper).`);
   if (failed.length > 0) {
     logError(`${failed.length} mots en échec :`);
     failed.forEach((word) => logError(`  ${word} — ${errors.get(word) ?? "erreur inconnue"}`));

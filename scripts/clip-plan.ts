@@ -48,6 +48,8 @@ export function defaultConcurrency(cpuCount: number): number {
 export interface PiperSettings {
   /** Python interpreter that has the `piper` module. */
   readonly python: string;
+  /** ffmpeg executable, built with libopus. */
+  readonly ffmpeg: string;
   /** Voice name, written in the manifest. */
   readonly voice: string;
   readonly dataDir: string;
@@ -59,24 +61,41 @@ export interface PiperSettings {
 
 type Env = Readonly<Record<string, string | undefined>>;
 
-/** Reads PIPER_PYTHON, PIPER_VOICE and PIPER_DATA_DIR, with their defaults. */
+/** Reads PIPER_PYTHON, PIPER_VOICE, PIPER_DATA_DIR and FFMPEG, with their defaults. */
 export function resolveSettings(env: Env, root: string, venvPythonExists: boolean): PiperSettings {
   const python = env.PIPER_PYTHON || (venvPythonExists ? join(root, ".venv", "bin", "python") : "python3");
   const dataDir = resolve(root, env.PIPER_DATA_DIR || DEFAULT_DATA_DIR);
   const voice = env.PIPER_VOICE || DEFAULT_VOICE;
+  const ffmpeg = env.FFMPEG || "ffmpeg";
   if (voice.endsWith(".onnx")) {
     const modelPath = isAbsolute(voice) ? voice : resolve(root, voice);
-    return { python, voice: basename(voice, ".onnx"), dataDir, modelPath, voiceIsPath: true };
+    return { python, ffmpeg, voice: basename(voice, ".onnx"), dataDir, modelPath, voiceIsPath: true };
   }
-  return { python, voice, dataDir, modelPath: join(dataDir, `${voice}.onnx`), voiceIsPath: false };
+  return { python, ffmpeg, voice, dataDir, modelPath: join(dataDir, `${voice}.onnx`), voiceIsPath: false };
 }
+
+const CLIP_EXTENSION = ".opus";
+const WAV_EXTENSION = ".wav";
 
 /**
  * ASCII file name of the clip of a word: the first 12 hex digits of the SHA-1 of the word.
  * It depends on the word alone, so a file can never end up holding another word.
  */
 export function clipFileName(word: string): string {
-  return `${createHash("sha1").update(word.normalize("NFC"), "utf8").digest("hex").slice(0, 12)}.wav`;
+  return `${createHash("sha1").update(word.normalize("NFC"), "utf8").digest("hex").slice(0, 12)}${CLIP_EXTENSION}`;
+}
+
+/** Name of the WAV Piper writes for a clip, deleted once it is encoded. */
+export function wavFileName(clipFile: string): string {
+  return `${basename(clipFile, CLIP_EXTENSION)}${WAV_EXTENSION}`;
+}
+
+/**
+ * ffmpeg arguments encoding a WAV into mono Opus at 32 kb/s. The container is forced to Ogg:
+ * ffmpeg would otherwise guess it from the extension of the output, a partial file.
+ */
+export function ffmpegArgs(input: string, output: string): string[] {
+  return ["-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i", input, "-c:a", "libopus", "-b:a", "32k", "-ac", "1", "-f", "ogg", output];
 }
 
 /** Builds the manifest of a word list, optionally limited to the words that do have a clip. */
@@ -101,8 +120,20 @@ export function buildClipManifest(words: readonly string[], voice: string, only?
 const WAV_HEADER_BYTES = 44;
 
 /** A WAV file no bigger than its header holds no audio: the synthesis failed. */
-export function isValidClipSize(bytes: number): boolean {
+export function isValidWavSize(bytes: number): boolean {
   return bytes > WAV_HEADER_BYTES;
+}
+
+/**
+ * ffmpeg turns an input without audio into the two Ogg header pages alone, about 140 bytes, and
+ * still exits with 0. At 32 kb/s, 512 bytes hold those headers and less than 0.1 s of sound:
+ * no word is that short (the shortest clip of the list is about 1500 bytes).
+ */
+const MIN_CLIP_BYTES = 512;
+
+/** An Opus file this small holds no audio: the encoding failed, or the file is truncated. */
+export function isValidClipSize(bytes: number): boolean {
+  return bytes > MIN_CLIP_BYTES;
 }
 
 export interface ClipJob {
@@ -120,7 +151,7 @@ export interface ClipPlan {
 export interface PlanRequest {
   readonly words: readonly string[];
   readonly voice: string;
-  /** Names of the valid .wav files already in the clip folder. */
+  /** Names of the valid clip files already in the clip folder. */
   readonly validFiles: ReadonlySet<string>;
   /** Manifest of the previous run, when there is a valid one. */
   readonly previous?: ClipManifest;
@@ -151,8 +182,18 @@ export function failedWords(jobs: readonly ClipJob[], succeeded: ReadonlySet<str
   return jobs.filter((job) => !succeeded.has(job.word)).map((job) => job.word);
 }
 
-/** Files of the clip folder to delete: clips the manifest does not list, and leftover partial files. */
+/**
+ * Files of the clip folder to delete: clips the manifest does not list, leftover partial files,
+ * and every WAV (clips of the former format, or intermediate files left by an interruption).
+ */
 export function staleFiles(fileNames: readonly string[], manifest: ClipManifest): string[] {
   const listed = new Set(Object.values(manifest.clips));
-  return fileNames.filter((name) => name.endsWith(".part") || (name.endsWith(".wav") && !listed.has(name)));
+  return fileNames.filter(
+    (name) => name.endsWith(".part") || name.endsWith(WAV_EXTENSION) || (name.endsWith(CLIP_EXTENSION) && !listed.has(name)),
+  );
+}
+
+/** Whether a file of the clip folder is named like a clip. */
+export function isClipFileName(name: string): boolean {
+  return name.endsWith(CLIP_EXTENSION);
 }

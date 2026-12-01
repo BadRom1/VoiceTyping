@@ -2,6 +2,7 @@ node_modules
 dist
 coverage
 *.tsbuildinfo
+public/clips/*.opus
 public/clips/*.wav
 public/clips/manifest.json
 .venv

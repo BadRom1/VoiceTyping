@@ -5,15 +5,16 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { clipFileName } from "./clip-plan.ts";
+import { clipFileName, wavFileName } from "./clip-plan.ts";
 import { generateClips } from "./generate-clips.ts";
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), "generate-clips.ts");
 
 /**
  * Stand-in for the Python interpreter: speaks the protocol of piper_batch.py and writes a fake
- * .wav holding the text after a 44-byte header. Fails on « échec », writes a header without audio
- * for « vide », waits FAKE_DELAY_MS before each clip, and logs each start in starts.log.
+ * .wav holding the text after a 44-byte header, first as a .wav.part that it renames after
+ * FAKE_DELAY_MS. Fails on « échec », writes a header without audio for « vide », and logs each
+ * start in starts.log.
  */
 const FAKE_PYTHON = `#!/usr/bin/env node
 const fs = require("node:fs");
@@ -25,20 +26,57 @@ let chain = Promise.resolve();
 console.log("noise that is not JSON");
 console.log(JSON.stringify({ ready: true }));
 require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
-  chain = chain.then(() => new Promise((done) => setTimeout(done, delay))).then(() => {
-    const job = JSON.parse(line);
+  const job = JSON.parse(line);
+  chain = chain.then(() => {
+    if (job.text !== "échec") {
+      fs.writeFileSync(job.out + ".part", job.text === "vide" ? header : header + job.text);
+    }
+    return new Promise((done) => setTimeout(done, delay));
+  }).then(() => {
     if (job.text === "échec") {
       console.log(JSON.stringify({ out: job.out, ok: false, error: "RuntimeError: boom" }));
       return;
     }
-    fs.writeFileSync(job.out, job.text === "vide" ? header : header + job.text);
+    fs.renameSync(job.out + ".part", job.out);
     console.log(JSON.stringify({ out: job.out, ok: true }));
   });
 });
 `;
-const HEADER = "RIFF".padEnd(44, ".");
+const WAV_HEADER = "RIFF".padEnd(44, ".");
 
-describe("generate-clips (with a fake Python)", () => {
+/**
+ * Stand-in for ffmpeg: lists libopus among its encoders (unless FAKE_NO_LIBOPUS is set), and
+ * « encodes » by writing the audio of the WAV after a 600-byte fake Ogg header. Fails on
+ * « illisible », writes headers without audio for « muet », and logs each call in ffmpeg.log.
+ * With FAKE_ENCODE_DELAY_MS, the output stays truncated for that long before it is completed.
+ */
+const FAKE_FFMPEG = `#!/usr/bin/env node
+const fs = require("node:fs");
+const path = require("node:path");
+const args = process.argv.slice(2);
+fs.appendFileSync(path.join(__dirname, "ffmpeg.log"), args.join(" ") + "\\n");
+if (args.includes("-encoders")) {
+  console.log(process.env.FAKE_NO_LIBOPUS ? " A....D opus  Opus" : " A....D libopus  libopus Opus (codec opus)");
+  process.exit(0);
+}
+const text = fs.readFileSync(args[args.indexOf("-i") + 1], "utf8").slice(44);
+if (text === "illisible") {
+  console.error("fake ffmpeg: noise");
+  console.error("Invalid data found when processing input");
+  process.exit(183);
+}
+const write = () => fs.writeFileSync(args.at(-1), text === "muet" ? "OggS".padEnd(136, ".") : "OggS".padEnd(600, ".") + text);
+const delay = Number(process.env.FAKE_ENCODE_DELAY_MS || 0);
+if (delay > 0) {
+  fs.writeFileSync(args.at(-1), "OggS");
+  setTimeout(write, delay);
+} else {
+  write();
+}
+`;
+const HEADER = "OggS".padEnd(600, ".");
+
+describe("generate-clips (with a fake Python and a fake ffmpeg)", () => {
   let dir: string;
   let out: string;
   let env: Record<string, string | undefined>;
@@ -63,6 +101,12 @@ describe("generate-clips (with a fake Python)", () => {
   const clipPath = (word: string) => join(out, clipFileName(word));
   const clip = (word: string) => readFileSync(clipPath(word), "utf8");
   const starts = () => readFileSync(join(dir, "starts.log"), "utf8").trim().split("\n");
+  /** The ffmpeg calls that encode a clip, without the probe of the encoders. */
+  const encodings = () =>
+    readFileSync(join(dir, "ffmpeg.log"), "utf8")
+      .trim()
+      .split("\n")
+      .filter((line) => !line.includes("-encoders"));
   const voice = (name: string) => writeFileSync(join(dir, "voices", `${name}.onnx`), "model");
 
   beforeEach(() => {
@@ -72,7 +116,18 @@ describe("generate-clips (with a fake Python)", () => {
     voice("fr_FR-siwis-medium");
     writeFileSync(join(dir, "python"), FAKE_PYTHON);
     chmodSync(join(dir, "python"), 0o755);
-    env = { ...process.env, PIPER_PYTHON: join(dir, "python"), PIPER_DATA_DIR: join(dir, "voices"), PIPER_VOICE: "", FAKE_DELAY_MS: "" };
+    writeFileSync(join(dir, "ffmpeg"), FAKE_FFMPEG);
+    chmodSync(join(dir, "ffmpeg"), 0o755);
+    env = {
+      ...process.env,
+      PIPER_PYTHON: join(dir, "python"),
+      PIPER_DATA_DIR: join(dir, "voices"),
+      PIPER_VOICE: "",
+      FFMPEG: join(dir, "ffmpeg"),
+      FAKE_DELAY_MS: "",
+      FAKE_ENCODE_DELAY_MS: "",
+      FAKE_NO_LIBOPUS: "",
+    };
   });
 
   afterEach(() => {
@@ -90,6 +145,14 @@ describe("generate-clips (with a fake Python)", () => {
       clips: { le: clipFileName("le"), été: clipFileName("été"), cœur: clipFileName("cœur") },
     });
     expect(stdout).toContain("3/3");
+  });
+
+  it("encodes each WAV of Piper into a mono Opus clip at 32 kb/s, and keeps no WAV", async () => {
+    expect(await run(["le", "été"], ["--concurrency", "1"])).toBe(0);
+    expect(encodings()).toHaveLength(2);
+    const wav = join(out, wavFileName(clipFileName("le")));
+    expect(encodings()[0]).toContain(`-i ${wav} -c:a libopus -b:a 32k -ac 1 -f ogg ${clipPath("le")}.part`);
+    expect(readdirSync(out).filter((name) => !name.endsWith(".opus"))).toEqual(["manifest.json"]);
   });
 
   it("starts as many Python processes as asked, each given the batch script and the model", async () => {
@@ -117,9 +180,9 @@ describe("generate-clips (with a fake Python)", () => {
       expect(stdout[0]).toContain("1 clips déjà présents, 1 à générer");
     });
 
-    it("regenerates a clip reduced to its WAV header", async () => {
+    it("regenerates a clip too small to hold any audio", async () => {
       await run(["le"]);
-      writeFileSync(clipPath("le"), HEADER);
+      writeFileSync(clipPath("le"), "OggS".padEnd(136, "."));
       await run(["le"]);
       expect(clip("le")).toBe(`${HEADER}le`);
     });
@@ -133,11 +196,14 @@ describe("generate-clips (with a fake Python)", () => {
       expect(stdout[0]).toContain("0 clips déjà présents, 2 à générer");
     });
 
-    it("does not start Python when there is nothing to do", async () => {
+    it("starts neither Python nor ffmpeg when there is nothing to do", async () => {
       await run(["le"]);
       rmSync(join(dir, "starts.log"));
+      rmSync(join(dir, "ffmpeg.log"));
+      env.FFMPEG = join(dir, "no-such-ffmpeg");
       expect(await run(["le"])).toBe(0);
       expect(existsSync(join(dir, "starts.log"))).toBe(false);
+      expect(existsSync(join(dir, "ffmpeg.log"))).toBe(false);
     });
 
     it("only generates the new word when the list is edited, the other clips keeping their name", async () => {
@@ -150,12 +216,45 @@ describe("generate-clips (with a fake Python)", () => {
     });
   });
 
+  describe("migrating a folder of WAV clips", () => {
+    const oldClip = (word: string) => join(out, wavFileName(clipFileName(word)));
+    /** What the previous version of the script left: one .wav per word and a manifest listing them. */
+    const oldFolder = (words: string[]) => {
+      mkdirSync(out);
+      for (const word of words) {
+        writeFileSync(oldClip(word), `${WAV_HEADER}OLD ${word}`);
+      }
+      const clips = Object.fromEntries(words.map((word) => [word, wavFileName(clipFileName(word))]));
+      writeFileSync(join(out, "manifest.json"), JSON.stringify({ version: 1, voice: "fr_FR-siwis-medium", clips }));
+    };
+
+    it("regenerates every clip in Opus, removes the WAV files and lists the Opus ones", async () => {
+      oldFolder(["le", "été", "parti"]);
+      expect(await run(["le", "été"])).toBe(0);
+      expect(stdout[0]).toContain("0 clips déjà présents, 2 à générer");
+      expect(readdirSync(out).sort()).toEqual([clipFileName("le"), clipFileName("été"), "manifest.json"].sort());
+      expect(clip("le")).toBe(`${HEADER}le`);
+      expect(manifest().clips).toEqual({ le: clipFileName("le"), été: clipFileName("été") });
+    });
+
+    it("leaves the old folder untouched when ffmpeg is missing", async () => {
+      oldFolder(["le"]);
+      env.FFMPEG = join(dir, "no-such-ffmpeg");
+      expect(await run(["le"])).toBe(1);
+      expect(readFileSync(oldClip("le"), "utf8")).toBe(`${WAV_HEADER}OLD le`);
+      expect(manifest().clips).toEqual({ le: wavFileName(clipFileName("le")) });
+    });
+  });
+
   describe("overwriting", () => {
-    /** Runs until the first clip is written, then reads the manifest while the others are pending. */
+    /** Runs until Piper is started, then reads the manifest while every clip is still pending. */
     const manifestDuringRun = async (words: string[], argv: string[]) => {
       env.FAKE_DELAY_MS = "150";
+      rmSync(join(dir, "starts.log"));
       const running = run(words, [...argv, "--concurrency", "1"]);
-      await new Promise((resolve) => setTimeout(resolve, 60));
+      while (!existsSync(join(dir, "starts.log"))) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
       const during = manifest();
       env.FAKE_DELAY_MS = "";
       await running;
@@ -185,7 +284,8 @@ describe("generate-clips (with a fake Python)", () => {
   describe("cleaning up", () => {
     it("removes the clips of words that left the list, and leftover partial files", async () => {
       await run(["le", "été"]);
-      writeFileSync(join(out, "0001.wav"), `${HEADER}old index-based clip`);
+      writeFileSync(join(out, "0001.opus"), `${HEADER}clip of no word`);
+      writeFileSync(join(out, wavFileName(clipFileName("été"))), `${WAV_HEADER}left by an interruption`);
       writeFileSync(join(out, `${clipFileName("le")}.part`), "partial");
       writeFileSync(join(out, ".gitkeep"), "");
       expect(await run(["le"])).toBe(0);
@@ -206,11 +306,49 @@ describe("generate-clips (with a fake Python)", () => {
       expect(Object.keys(manifest().clips)).toEqual(["le", "cœur"]);
     });
 
-    it("counts a clip reduced to its WAV header as a failure, and removes it", async () => {
+    it("counts a WAV reduced to its header as a failure, without encoding it", async () => {
       expect(await run(["le", "vide"])).toBe(1);
       expect(stderr.join("\n")).toContain("vide — clip vide");
       expect(Object.keys(manifest().clips)).toEqual(["le"]);
-      expect(existsSync(clipPath("vide"))).toBe(false);
+      expect(encodings()).toHaveLength(1);
+      expect(readdirSync(out).sort()).toEqual([clipFileName("le"), "manifest.json"].sort());
+    });
+
+    it("counts an Opus file without audio as a failure, and removes it", async () => {
+      expect(await run(["le", "muet"])).toBe(1);
+      expect(stderr.join("\n")).toContain("muet — clip vide");
+      expect(Object.keys(manifest().clips)).toEqual(["le"]);
+      expect(readdirSync(out).sort()).toEqual([clipFileName("le"), "manifest.json"].sort());
+    });
+
+    it("reports the last line of ffmpeg when an encoding fails, and leaves no file behind", async () => {
+      expect(await run(["le", "illisible", "cœur"])).toBe(1);
+      expect(stderr).toContain("1 mots en échec :");
+      expect(stderr).toContain("  illisible — ffmpeg (code 183) : Invalid data found when processing input");
+      expect(Object.keys(manifest().clips)).toEqual(["le", "cœur"]);
+      expect(readdirSync(out).sort()).toEqual([clipFileName("le"), clipFileName("cœur"), "manifest.json"].sort());
+    });
+
+    it("says in one line how to install ffmpeg when it is missing, before any synthesis", async () => {
+      env.FFMPEG = join(dir, "no-such-ffmpeg");
+      expect(await run(["le"])).toBe(1);
+      expect(stderr).toHaveLength(1);
+      expect(stderr[0]).not.toContain("\n");
+      expect(stderr[0]).toContain(`ffmpeg introuvable : « ${join(dir, "no-such-ffmpeg")} »`);
+      expect(stderr[0]).toContain("FFMPEG");
+      expect(stderr[0]).toContain("sudo apt install ffmpeg");
+      expect(existsSync(join(dir, "starts.log"))).toBe(false);
+      expect(existsSync(out)).toBe(false);
+    });
+
+    it("refuses an ffmpeg built without libopus, before any synthesis", async () => {
+      env.FAKE_NO_LIBOPUS = "1";
+      expect(await run(["le"])).toBe(1);
+      expect(stderr).toHaveLength(1);
+      expect(stderr[0]).not.toContain("\n");
+      expect(stderr[0]).toContain("libopus");
+      expect(existsSync(join(dir, "starts.log"))).toBe(false);
+      expect(existsSync(out)).toBe(false);
     });
 
     it("explains how to get the voice when its model is missing", async () => {
@@ -260,6 +398,32 @@ describe("generate-clips (with a fake Python)", () => {
       );
       expect(await run(["le", "été"], ["--concurrency", "1"])).toBe(1);
       expect(stderr).toContain("2 mots en échec :");
+    });
+
+    it("leaves neither partial file nor WAV, and keeps the valid clips, when Piper breaks once started", async () => {
+      await run(["le"]);
+      const wav = join(out, wavFileName(clipFileName("été")));
+      writeFileSync(`${wav}.part`, WAV_HEADER);
+      writeFileSync(wav, `${WAV_HEADER}été`);
+      writeFileSync(`${clipPath("été")}.part`, "OggS");
+      // The first process gets ready, the second one cannot load the voice.
+      writeFileSync(
+        join(dir, "python"),
+        `#!/usr/bin/env node
+const fs = require("node:fs");
+const log = require("node:path").join(__dirname, "starts.log");
+fs.appendFileSync(log, "start\\n");
+if (fs.readFileSync(log, "utf8").trim().split("\\n").length > 1) process.exit(4);
+console.log('{"ready":true}');
+process.stdin.resume();
+`,
+      );
+      rmSync(join(dir, "starts.log"));
+      expect(await run(["le", "été", "cœur"], ["--concurrency", "2"])).toBe(1);
+      expect(stderr.join("\n")).toContain("n'a pas pu charger la voix");
+      expect(readdirSync(out).sort()).toEqual([clipFileName("le"), "manifest.json"].sort());
+      expect(manifest().clips).toEqual({ le: clipFileName("le") });
+      expect(clip("le")).toBe(`${HEADER}le`);
     });
   });
 
@@ -312,6 +476,63 @@ describe("generate-clips (with a fake Python)", () => {
     expect(stdout[0]).toContain("1 clips déjà présents, 4 à générer");
   });
 
+  describe("interrupted in the middle of a clip: only complete clips are left, all listed", () => {
+    const WORDS = ["le", "été", "cœur"];
+    const wavPath = (word: string) => join(out, wavFileName(clipFileName(word)));
+    /** Starts a slowed down run that has « le » already, and interrupts it once every given file is there. */
+    const interruptOnce = async (slow: "FAKE_DELAY_MS" | "FAKE_ENCODE_DELAY_MS", files: () => string[]) => {
+      await run(["le"]);
+      env[slow] = "5000";
+      const signals = new EventEmitter();
+      const exits: number[] = [];
+      const running = run(WORDS, ["--concurrency", "2"], {
+        signals: signals as unknown as NodeJS.Process,
+        exit: (code) => exits.push(code),
+      });
+      while (!files().every((file) => existsSync(file))) {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+      signals.emit("SIGINT");
+      return { exits, running };
+    };
+    const expectOnlyTheClipOfLe = () => {
+      expect(readdirSync(out).sort()).toEqual([clipFileName("le"), "manifest.json"].sort());
+      expect(manifest().clips).toEqual({ le: clipFileName("le") });
+      expect(clip("le")).toBe(`${HEADER}le`);
+    };
+
+    it("removes the partial WAV files of the syntheses under way, before exiting", async () => {
+      const { exits, running } = await interruptOnce("FAKE_DELAY_MS", () => [`${wavPath("été")}.part`, `${wavPath("cœur")}.part`]);
+      // Checked before anything asynchronous runs: the real process has exited by now.
+      expect(exits).toEqual([130]);
+      expectOnlyTheClipOfLe();
+      expect(await running).toBe(1);
+      expectOnlyTheClipOfLe();
+    });
+
+    it("removes the WAV files and the partial clips of the encodings under way, before exiting", async () => {
+      const { exits, running } = await interruptOnce("FAKE_ENCODE_DELAY_MS", () => [
+        wavPath("été"),
+        wavPath("cœur"),
+        `${clipPath("été")}.part`,
+        `${clipPath("cœur")}.part`,
+      ]);
+      expect(exits).toEqual([130]);
+      expectOnlyTheClipOfLe();
+      expect(await running).toBe(1);
+      expectOnlyTheClipOfLe();
+    });
+
+    it("resumes with the missing clips alone", async () => {
+      const { running } = await interruptOnce("FAKE_ENCODE_DELAY_MS", () => [`${clipPath("été")}.part`, `${clipPath("cœur")}.part`]);
+      await running;
+      env.FAKE_ENCODE_DELAY_MS = "";
+      expect(await run(WORDS)).toBe(0);
+      expect(stdout[0]).toContain("1 clips déjà présents, 2 à générer");
+      expect(readdirSync(out).sort()).toEqual([...WORDS.map(clipFileName), "manifest.json"].sort());
+    });
+  });
+
   describe("command line", () => {
     const cli = (...args: string[]) => spawnSync(process.execPath, [SCRIPT, ...args], { env: env as NodeJS.ProcessEnv, encoding: "utf8" });
 
@@ -330,6 +551,7 @@ describe("generate-clips (with a fake Python)", () => {
       const result = cli("--help");
       expect(result.status).toBe(0);
       expect(result.stdout).toContain("--concurrency N");
+      expect(result.stdout).toContain("FFMPEG");
     });
   });
 });

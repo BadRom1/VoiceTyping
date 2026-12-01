@@ -11,8 +11,11 @@ export interface ClipManifest {
   readonly clips: Readonly<Record<string, string>>;
 }
 
-/** Clip files are plain ASCII names: no accent ever ends up in a URL. */
-export const CLIP_FILE_NAME = /^[A-Za-z0-9_-]+\.wav$/;
+/**
+ * Clip files are plain ASCII names: no accent ever ends up in a URL. They are Opus audio in an Ogg
+ * container; a manifest of the former WAV clips is not one this version understands.
+ */
+export const CLIP_FILE_NAME = /^[A-Za-z0-9_-]+\.opus$/;
 
 /** Validates parsed JSON; returns undefined when it is not a manifest this version understands. */
 export function parseClipManifest(value: unknown): ClipManifest | undefined {

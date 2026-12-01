@@ -82,6 +82,30 @@ body {
   font-size: 0.85rem;
 }
 
+/* --dim reaches 4.5:1 on --bg; the links keep it and are told apart by their underline. */
+.credit {
+  max-width: min(42rem, 100%);
+  color: var(--dim);
+  font-size: 0.75rem;
+  overflow-wrap: anywhere;
+}
+
+.credit a {
+  color: inherit;
+  text-decoration: underline;
+  border-radius: 2px;
+}
+
+.credit a:hover {
+  color: var(--text);
+}
+
+.credit a:focus-visible {
+  color: var(--text);
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 .notice {
   margin: 0;
   padding: 0.6rem 1rem;

@@ -77,6 +77,27 @@ describe("AppView", () => {
       expect(query('[data-screen="home"]').textContent).toContain("Appuie sur Entrée pour commencer");
     });
 
+    it("ends with the credit of the Piper voice, linking to its dataset and naming the licence", () => {
+      new AppView(root, { showNext: false });
+      const home = query('[data-screen="home"]');
+      const credit = home.querySelector("footer.credit") as HTMLElement;
+      expect(home.lastElementChild).toBe(credit);
+      expect(credit.textContent).toContain("CC BY 4.0");
+      expect(credit.querySelector("a")?.getAttribute("href")).toBe("https://datashare.ed.ac.uk/handle/10283/2353");
+    });
+
+    it("keeps the credit last when letters can be excluded", () => {
+      new AppView(root, { showNext: false, excludedLetters: { choices: [{ letter: "œ", wordCount: 6 }], excluded: [] } });
+      const home = query('[data-screen="home"]');
+      expect(home.lastElementChild?.className).toBe("credit");
+    });
+
+    it("shows the credit on the home screen only", () => {
+      const view = new AppView(root, { showNext: false });
+      view.render(typingView());
+      expect(Array.from(root.querySelectorAll("footer.credit"), (node) => node.closest(".screen")?.hasAttribute("hidden"))).toEqual([true]);
+    });
+
     it("comes back to the home screen", () => {
       const view = new AppView(root, { showNext: false });
       view.render(typingView());
@@ -408,10 +429,11 @@ describe("AppView", () => {
       expect(root.querySelector(".excluded-letters")).toBeNull();
     });
 
-    it("offers the letters at the end of the home screen, in both modes", () => {
+    it("offers the letters at the end of the home screen, just above the credit, in both modes", () => {
       const view = new AppView(root, { showNext: false, excludedLetters: { choices: CHOICES, excluded: ["œ"] } });
       const section = query('[data-screen="home"] > details.excluded-letters');
-      expect(section).toBe(query('[data-screen="home"]').lastElementChild);
+      expect(section.nextElementSibling).toBe(query('[data-screen="home"]').lastElementChild);
+      expect(section.nextElementSibling?.className).toBe("credit");
       expect(pressed()).toEqual(["false", "true"]);
       view.showHome(NO_LETTERS, { mode: "learn", layout: "azerty" });
       expect(section.hidden).toBe(false);

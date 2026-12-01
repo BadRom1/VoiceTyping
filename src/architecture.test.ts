@@ -138,7 +138,7 @@ describe("architecture rule detectors", () => {
       ["speechSynthesis", "speechSynthesis.cancel();"],
       ["SpeechSynthesisUtterance", `const said = new SpeechSynthesisUtterance("mot");`],
       ["AudioContext", "const audio = new AudioContext();"],
-      ["Audio", `const clip = new Audio("/clips/mot.wav");`],
+      ["Audio", `const clip = new Audio("/clips/mot.opus");`],
       ["localStorage", `localStorage.setItem("best", "42");`],
       ["sessionStorage", "sessionStorage.clear();"],
       ["indexedDB", `indexedDB.open("db");`],

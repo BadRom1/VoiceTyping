@@ -6,6 +6,7 @@ import { element, percent } from "./format";
 import { DEFAULT_HOME_STATE, LearningHome, type HomeState, type LevelStep } from "./learning-home";
 import { DRILL_NOTE, lessonReminder, lessonResult } from "./learning-messages";
 import { LetterStatsPanel } from "./letter-stats-panel";
+import { voiceCredit } from "./voice-credit";
 import { wordFocusLine } from "./word-focus-line";
 import { renderWpmChart } from "./wpm-chart";
 
@@ -114,6 +115,7 @@ export class AppView {
     if (this.excludedLetters !== undefined) {
       home.append(this.excludedLetters.element);
     }
+    home.append(voiceCredit());
 
     const typing = this.screen("typing");
     const stats = element("div", "stats");

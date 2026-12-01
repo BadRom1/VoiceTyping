@@ -150,9 +150,9 @@ const loud = (seconds: number) => new Float32Array(Math.round(seconds * SAMPLE_R
 const MANIFEST: ClipManifest = {
   version: 1,
   voice: "fr_FR-siwis-medium",
-  clips: { été: "aaaaaaaaaaaa.wav", cœur: "bbbbbbbbbbbb.wav", mot: "cccccccccccc.wav" },
+  clips: { été: "aaaaaaaaaaaa.opus", cœur: "bbbbbbbbbbbb.opus", mot: "cccccccccccc.opus" },
 };
-const URL_OF = { été: "/clips/aaaaaaaaaaaa.wav", cœur: "/clips/bbbbbbbbbbbb.wav", mot: "/clips/cccccccccccc.wav" };
+const URL_OF = { été: "/clips/aaaaaaaaaaaa.opus", cœur: "/clips/bbbbbbbbbbbb.opus", mot: "/clips/cccccccccccc.opus" };
 
 function setup() {
   const context = new FakeAudioContext();
@@ -189,7 +189,7 @@ describe("PiperClipAdapter", () => {
     it("fetches the file listed in the manifest and decodes it", async () => {
       const { adapter, context, requests } = setup();
       const loading = adapter.preload("été");
-      expect(requests.map((request) => request.url)).toEqual(["/clips/aaaaaaaaaaaa.wav"]);
+      expect(requests.map((request) => request.url)).toEqual(["/clips/aaaaaaaaaaaa.opus"]);
       requests[0]?.respond(loud(0.5));
       expect(await loading).toBe(true);
       expect(context.decodeCalls).toBe(1);

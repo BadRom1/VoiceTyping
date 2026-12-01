@@ -60,7 +60,7 @@ const manifest = (clips: Record<string, string>): Served => ({
   status: 200,
   body: JSON.stringify({ version: 1, voice: "fr_FR-siwis-medium", clips }),
 });
-const FULL = manifest({ été: "aaaaaaaaaaaa.wav", cœur: "bbbbbbbbbbbb.wav" });
+const FULL = manifest({ été: "aaaaaaaaaaaa.opus", cœur: "bbbbbbbbbbbb.opus" });
 
 describe("createSpeech", () => {
   describe("speech=synth", () => {
@@ -92,11 +92,11 @@ describe("createSpeech", () => {
       expect(speech.notices).toEqual([]);
 
       speech.preload?.("été");
-      expect(requested).toEqual(["/clips/manifest.json", "/clips/aaaaaaaaaaaa.wav"]);
+      expect(requested).toEqual(["/clips/manifest.json", "/clips/aaaaaaaaaaaa.opus"]);
     });
 
     it("tells how many words have no clip, and speaks those with the synthesis", async () => {
-      const { deps, synthesis } = setup({ "/clips/manifest.json": manifest({ été: "aaaaaaaaaaaa.wav" }) });
+      const { deps, synthesis } = setup({ "/clips/manifest.json": manifest({ été: "aaaaaaaaaaaa.opus" }) });
       const speech = await createSpeech("piper", { ...deps, words: ["été", "cœur", "mot"] });
       expect(speech.adapter).toBeInstanceOf(PiperClipAdapter);
       expect(speech.notices).toEqual(["2 mots sans clip (synthèse navigateur en repli) : relance `pnpm generate-clips`."]);
@@ -105,7 +105,7 @@ describe("createSpeech", () => {
     });
 
     it("counts a single missing clip in the singular", async () => {
-      const { deps } = setup({ "/clips/manifest.json": manifest({ été: "aaaaaaaaaaaa.wav" }) });
+      const { deps } = setup({ "/clips/manifest.json": manifest({ été: "aaaaaaaaaaaa.opus" }) });
       const speech = await createSpeech("piper", deps);
       expect(speech.notices).toEqual(["1 mot sans clip (synthèse navigateur en repli) : relance `pnpm generate-clips`."]);
     });
@@ -154,7 +154,7 @@ describe("createSpeech", () => {
     });
 
     it("plays the clips without the synthesis, silently for the words that have none", async () => {
-      const { deps } = setup({ "/clips/manifest.json": manifest({ été: "aaaaaaaaaaaa.wav" }) }, { createSynthesisAdapter: () => undefined });
+      const { deps } = setup({ "/clips/manifest.json": manifest({ été: "aaaaaaaaaaaa.opus" }) }, { createSynthesisAdapter: () => undefined });
       const speech = await createSpeech("piper", deps);
       expect(speech.adapter).toBeInstanceOf(PiperClipAdapter);
       expect(() => speech.adapter.speak("cœur")).not.toThrow();
