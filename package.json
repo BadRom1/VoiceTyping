@@ -4,14 +4,20 @@
   "version": "0.0.0",
   "type": "module",
   "packageManager": "pnpm@10.30.0",
+  "engines": {
+    "node": ">=24"
+  },
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "preview": "vite preview",
     "test": "vitest run",
+    "generate-clips": "node scripts/generate-clips.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.core.json --noEmit && tsc -p tsconfig.node.json --noEmit"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
+    "jsdom": "^31.0.1",
     "typescript": "^7.0.2",
     "vite": "^8.4.0",
     "vitest": "^5.1.2"

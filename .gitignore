@@ -3,4 +3,9 @@ dist
 coverage
 *.tsbuildinfo
 public/clips/*.wav
+public/clips/manifest.json
 .venv
+.piper-voices
+__pycache__
+public/clips/*.part
+.claude/

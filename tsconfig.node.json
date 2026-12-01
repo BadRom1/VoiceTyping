@@ -6,11 +6,14 @@
     ],
     "types": [
       "node"
-    ]
+    ],
+    "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true
   },
   "include": [
     "vite.config.ts",
-    "src/architecture.test.ts"
+    "src/architecture.test.ts",
+    "scripts"
   ],
   "exclude": []
 }

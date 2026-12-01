@@ -1,0 +1,288 @@
+:root {
+  color-scheme: dark;
+  --bg: #323437;
+  --panel: #2c2e31;
+  /* Every text color reaches a contrast of at least 4.5:1 on --bg and on --panel. */
+  --text: #e9e7dc;
+  --dim: #a3a5a8;
+  --accent: #e2b714;
+  --error: #f08a94;
+  --mono: "JetBrains Mono", "Fira Code", ui-monospace, "DejaVu Sans Mono", Menlo, Consolas, monospace;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 16px;
+  line-height: 1.5;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+#app {
+  min-height: 100%;
+  max-width: 56rem;
+  margin: 0 auto;
+  padding: 2rem 1.5rem 4rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2rem;
+  text-align: center;
+}
+
+.screen {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1.5rem;
+}
+
+.title {
+  margin: 0;
+  font-size: 1.5rem;
+  font-weight: 500;
+  color: var(--accent);
+  letter-spacing: 0.02em;
+}
+
+.prompt {
+  margin: 0;
+  font-size: 1.25rem;
+}
+
+.hint {
+  margin: 0;
+  color: var(--dim);
+  font-size: 0.9rem;
+}
+
+.notice {
+  margin: 0;
+  padding: 0.6rem 1rem;
+  border-left: 3px solid var(--accent);
+  background: var(--panel);
+  font-size: 0.9rem;
+  text-align: left;
+  white-space: pre-line;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.boot-error {
+  max-width: 40rem;
+  text-align: left;
+}
+
+.boot-error pre {
+  padding: 0.6rem 1rem;
+  border-left: 3px solid var(--error);
+  background: var(--panel);
+  color: var(--error);
+  white-space: pre-wrap;
+}
+
+.stats {
+  display: flex;
+  gap: 3rem;
+  justify-content: center;
+}
+
+.stat {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 6rem;
+}
+
+.stat-value {
+  font-size: 1.75rem;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+
+.stat-label {
+  color: var(--dim);
+  font-size: 0.8rem;
+}
+
+.results .stat-value {
+  font-size: 3rem;
+}
+
+.word {
+  min-height: 5.5rem;
+  font-size: clamp(2.5rem, 9vw, 4.5rem);
+  line-height: 1.2;
+  letter-spacing: 0.04em;
+  white-space: pre;
+}
+
+.char.pending {
+  color: var(--dim);
+}
+
+.char.correct {
+  color: var(--text);
+}
+
+.char.wrong {
+  color: var(--error);
+}
+
+.char.extra {
+  color: var(--error);
+  text-decoration: underline wavy;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 0.12em;
+}
+
+.caret {
+  display: inline-block;
+  width: 0.08em;
+  height: 1em;
+  margin: 0 -0.04em;
+  vertical-align: -0.12em;
+  background: var(--accent);
+  border-radius: 1px;
+  animation: caret-blink 1s ease-in-out infinite;
+}
+
+@keyframes caret-blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+.upcoming {
+  min-height: 2rem;
+  font-size: 1.5rem;
+  color: var(--dim);
+  transition: color 150ms ease;
+}
+
+/* Brighter once the voice has announced it. */
+.upcoming.announced {
+  color: var(--text);
+}
+
+.show-next {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--dim);
+  font-size: 0.85rem;
+  cursor: pointer;
+  user-select: none;
+}
+
+.show-next input {
+  accent-color: var(--accent);
+}
+
+.show-next:focus-within {
+  color: var(--text);
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+  border-radius: 2px;
+}
+
+/* Captures the keyboard without being seen; 16px avoids the zoom of mobile browsers on focus. */
+.capture {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  font-size: 16px;
+  pointer-events: none;
+}
+
+.chart-slot {
+  width: 100%;
+  max-width: 42rem;
+}
+
+.chart {
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.chart-axis {
+  stroke: var(--dim);
+  stroke-width: 1;
+}
+
+.chart-line {
+  stroke: var(--accent);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.chart-dot {
+  fill: var(--accent);
+}
+
+.chart-label {
+  fill: var(--dim);
+  font-family: var(--mono);
+  font-size: 13px;
+}
+
+.debug {
+  position: fixed;
+  right: 1rem;
+  bottom: 1rem;
+  padding: 0.6rem 0.9rem;
+  background: var(--panel);
+  border: 1px solid var(--dim);
+  border-radius: 4px;
+  font-size: 0.75rem;
+  text-align: left;
+  user-select: text;
+}
+
+.debug dl {
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 0.15rem 1rem;
+  margin: 0;
+}
+
+.debug dt {
+  color: var(--dim);
+}
+
+.debug dd {
+  margin: 0;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .caret {
+    animation: none;
+  }
+
+  .upcoming {
+    transition: none;
+  }
+}

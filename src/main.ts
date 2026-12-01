@@ -1,5 +1,90 @@
-// Placeholder entry point; the UI is wired in the infrastructure layer.
-const app = document.querySelector<HTMLElement>("#app");
-if (app) {
-  app.textContent = "VoiceTyping";
+// Composition root: wiring only.
+import { OnKeystroke, SessionStore, StartSession, Tick, type ApplicationContext } from "./application";
+import { PacingPolicy } from "./domain";
+import { PerformanceClock } from "./infrastructure/clock/performance-clock";
+import { parseOptions } from "./infrastructure/config/options";
+import { createSpeech } from "./infrastructure/speech/create-speech";
+import { LatencyStats } from "./infrastructure/speech/latency";
+import { SpeechSynthesisAdapter } from "./infrastructure/speech/speech-synthesis-adapter";
+import { AppView } from "./infrastructure/ui/app-view";
+import { showBootError } from "./infrastructure/ui/boot-error";
+import { DebugPanel } from "./infrastructure/ui/debug-panel";
+import { browserStorage, loadShowNext, saveShowNext } from "./infrastructure/ui/show-next-preference";
+import "./infrastructure/ui/styles.css";
+import { TypingApp } from "./infrastructure/ui/typing-app";
+import { LookaheadWordSource } from "./infrastructure/words/lookahead-word-source";
+import wordList from "./infrastructure/words/mots.json";
+import { RandomWordSource } from "./infrastructure/words/random-word-source";
+
+async function bootstrap(root: HTMLElement): Promise<void> {
+  const options = parseOptions(window.location.search);
+  const clock = new PerformanceClock();
+
+  const speech = await createSpeech(options.speech, {
+    clipsUrl: `${import.meta.env.BASE_URL}clips/`,
+    words: wordList,
+    clock,
+    fetch: (url) => fetch(url),
+    createAudioContext: () => new AudioContext(),
+    createSynthesisAdapter: () =>
+      "speechSynthesis" in window
+        ? new SpeechSynthesisAdapter({
+            synthesis: window.speechSynthesis,
+            createUtterance: (text) => new SpeechSynthesisUtterance(text),
+            clock,
+          })
+        : undefined,
+  });
+
+  const randomWords = new RandomWordSource(wordList);
+  const words = speech.preload === undefined ? randomWords : new LookaheadWordSource(randomWords, speech.preload);
+  const context: ApplicationContext = {
+    store: new SessionStore(),
+    policy: new PacingPolicy(),
+    speech: speech.adapter,
+    clock,
+    words,
+  };
+
+  const storage = browserStorage();
+  const view = new AppView(root, {
+    showNext: loadShowNext(storage, options.showNext),
+    onShowNextChange: (showNext) => saveShowNext(storage, showNext),
+  });
+  if (speech.notices.length > 0) {
+    view.showNotice(speech.notices.join("\n"));
+  }
+
+  if (options.debug) {
+    const stats = new LatencyStats();
+    const panel = new DebugPanel(document.body);
+    panel.update(speech.adapter.name, stats.snapshot());
+    speech.adapter.onLatency((measure) => {
+      stats.record(measure);
+      panel.update(speech.adapter.name, stats.snapshot());
+    });
+  }
+
+  new TypingApp({
+    view,
+    startSession: new StartSession(context),
+    onKeystroke: new OnKeystroke(context),
+    tick: new Tick(context),
+    wordCount: options.words,
+    unlock: () => speech.adapter.unlock(),
+    cancelSpeech: () => speech.adapter.cancel(),
+    frames: {
+      request: (callback) => window.requestAnimationFrame(callback),
+      cancel: (handle) => window.cancelAnimationFrame(handle),
+    },
+    document,
+  }).start();
+}
+
+const root = document.querySelector<HTMLElement>("#app");
+if (root !== null) {
+  bootstrap(root).catch((error: unknown) => {
+    console.error(error);
+    showBootError(root, error);
+  });
 }
