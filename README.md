@@ -12,7 +12,7 @@ Application locale, sans serveur ni compte, sans framework UI.
 
 - Node.js 24 ou plus récent (le script de génération des clips, en TypeScript, s'exécute sans build) et pnpm
 - Un navigateur récent (Firefox ou Chromium)
-- Facultatif, pour la voix Piper : Python 3.9 ou plus récent, et ffmpeg avec l'encodeur libopus
+- Facultatif, pour générer les clips de la voix Piper : Python 3.9 ou plus récent, et ffmpeg avec l'encodeur libopus (sans clips, la voix du navigateur prend le relais)
 
 ## Installer, lancer, tester
 
@@ -25,7 +25,7 @@ pnpm build        # version statique dans dist/
 pnpm preview      # sert dist/ en local
 ```
 
-`dist/` doit être servi par un serveur HTTP (`pnpm preview` ou n'importe quel serveur statique) : la page ne fonctionne pas ouverte en `file://`. Pour le mode Piper, génère les clips **avant** `pnpm build` : ils sont copiés depuis `public/clips/`.
+`dist/` doit être servi par un serveur HTTP (`pnpm preview` ou n'importe quel serveur statique) : la page ne fonctionne pas ouverte en `file://`. Pour que la version construite ait la voix Piper, génère les clips **avant** `pnpm build` : ils sont copiés depuis `public/clips/`.
 
 Clavier : **Entrée** pour commencer ou recommencer, **espace** pour valider un mot, **Échap** pour abandonner. Tab atteint le choix du mode, celui de la disposition et les boutons de niveau, puis les boutons des statistiques, les bascules des lettres exclues, les liens des crédits et la case « afficher le mot à venir » ; sur un bouton ou un lien, Entrée l'actionne au lieu de lancer une session. Sur un bouton radio ou la case à cocher, Entrée lance la session et les flèches changent le choix.
 
@@ -122,7 +122,7 @@ L'écran de fin annonce « Niveau k réussi — nouvelles lettres : … » ou di
 
 | Paramètre  | Valeurs                     | Défaut  | Effet                                                                           |
 | ---------- | --------------------------- | ------- | ------------------------------------------------------------------------------- |
-| `speech`   | `synth`, `piper`            | `synth` | `synth` : synthèse vocale du navigateur. `piper` : clips pré-générés            |
+| `speech`   | `piper`, `synth`            | `piper` | `piper` : clips pré-générés. `synth` : force la synthèse vocale du navigateur   |
 | `words`    | entier ≥ 1                  | `30`    | Nombre de mots de la session (valeur invalide : 30)                             |
 | `showNext` | `1`, `0`                    | —       | État initial de « afficher le mot à venir » ; sinon le dernier choix, mémorisé  |
 | `lead`     | entier 0 à 2000             | `450`   | Avance visée de l'annonce, en millisecondes (valeur invalide : 450)             |
@@ -132,7 +132,9 @@ L'écran de fin annonce « Niveau k réussi — nouvelles lettres : … » ou di
 | `adaptive` | `0`                         | —       | `0` : tirage uniforme en dictée, sans le tirage adaptatif                       |
 | `exclude`  | lettres hors a–z, ou vide   | —       | Lettres exclues pour cette ouverture ; sinon le choix mémorisé (`œ` au départ)  |
 
-Exemples : `http://localhost:5173/?speech=piper&words=50&debug=1`, `http://localhost:5173/?mode=learn&layout=ergol`
+Exemples : `http://localhost:5173/?words=50&debug=1`, `http://localhost:5173/?speech=synth&mode=learn&layout=ergol`
+
+Toute autre valeur de `speech` vaut `piper`. Sans clips (clone sans `pnpm generate-clips`), le mode `piper` l'indique à l'écran et se replie sur la synthèse vocale du navigateur : voir [Voix Piper](#voix-piper).
 
 `mode`, `layout` et `exclude` ne fixent que l'état de départ : ils ne sont pas enregistrés, et un choix fait ensuite sur la page l'est.
 
@@ -140,7 +142,7 @@ Exemples : `http://localhost:5173/?speech=piper&words=50&debug=1`, `http://local
 
 ### Mode `synth` : démarrage rapide
 
-Rien à installer côté projet, mais la voix et sa qualité dépendent du système. Sous Linux, Firefox passe par speech-dispatcher et a besoin d'une voix française :
+C'est la voix du navigateur : celle que force `?speech=synth`, et celle qui sert de repli au mode `piper` quand les clips manquent — un clone tout juste installé parle donc avec elle, sans rien ajouter à l'URL. Rien à installer côté projet, mais la voix et sa qualité dépendent du système. Sous Linux, Firefox passe par speech-dispatcher et a besoin d'une voix française :
 
 ```sh
 sudo apt install speech-dispatcher espeak-ng
@@ -180,7 +182,7 @@ La dernière commande télécharge la voix française (environ 60 Mo) dans `.pip
 pnpm generate-clips
 ```
 
-Le script écrit un fichier `.opus` par mot de `src/infrastructure/words/mots.json` dans `public/clips/`, ainsi que `manifest.json`. Ouvre ensuite l'application avec `?speech=piper`.
+Le script écrit un fichier `.opus` par mot de `src/infrastructure/words/mots.json` dans `public/clips/`, ainsi que `manifest.json`. Recharge ensuite l'application : `piper` étant le mode par défaut, les clips sont joués sans rien ajouter à l'URL.
 
 Chaque mot est synthétisé par Piper en WAV, puis encodé par ffmpeg en **Opus** (conteneur Ogg, mono, 32 kb/s) ; le WAV intermédiaire est supprimé. Les 1000 clips pèsent environ 3 Mo, contre 36 Mo en WAV.
 
@@ -281,6 +283,7 @@ Architecture hexagonale en trois couches, dans `src/` :
 - **Clips nommés par hash du mot** (12 premiers caractères hexadécimaux du SHA-1) : aucun accent dans les URL, et un fichier ne peut jamais contenir un autre mot que le sien, même si la liste change. Le manifest associe chaque mot à son fichier ; seul un clip qu'il référence, avec la même voix, est conservé à la reprise.
 - **Clips en Opus, 32 kb/s mono.** Un mot isolé dure moins d'une seconde : en Opus il pèse 3 ko en moyenne, onze fois moins qu'en WAV, pour une voix qui reste nette. C'est ce qui rend le site publiable (3 Mo de clips au lieu de 36) et le préchargement quasi instantané. Piper ne sait écrire que du WAV : ffmpeg l'encode ensuite, un processus par clip, dans la même file que la synthèse. Le conteneur est forcé (`-f ogg`), car le clip est écrit sous un nom provisoire (`.part`) puis renommé, et ffmpeg déduirait sinon le format de cette extension. Côté navigateur rien ne dépend du format : l'adaptateur passe les octets à `decodeAudioData`. Limite assumée : pas de variante pour les navigateurs sans Ogg/Opus, qui retombent sur leur synthèse vocale.
 - **Clip valide = plus de 512 octets.** Pour une entrée sans audio, ffmpeg écrit les seuls en-têtes Ogg (environ 140 octets) et sort avec le code 0 : le code de sortie ne suffit pas. À 32 kb/s, 512 octets ne contiennent pas un dixième de seconde de son, et le plus court clip de la liste en fait 1400. Le WAV de Piper est contrôlé lui aussi (plus que son en-tête de 44 octets) avant d'être encodé.
+- **Piper par défaut, repli automatique sur la voix du navigateur.** Sur le site publié, les clips sont toujours présents (le déploiement les génère) : `piper` est donc le mode par défaut, sans paramètre à ajouter à l'URL. Quand ils manquent (clone sans `pnpm generate-clips`), l'application l'indique et lit les mots avec la synthèse du navigateur ; `?speech=synth` force cette voix même si les clips sont là.
 - **Préchargement par lookahead de 3 mots** : les mots sont tirés d'avance et leurs clips décodés avant d'être annoncés, y compris le tout premier. Les clips décodés restent en mémoire sans limite : mille clips courts y tiennent.
 - **Repli par mot** : un mot sans clip, ou dont le clip ne se charge pas, est lu par la synthèse du navigateur ; le chargement est retenté la fois suivante.
 - **File audio sans dérive.** Les silences de début et de fin de chaque clip sont sautés à la lecture, et un mot en retard sur le précédent est lu plus vite (jusqu'à 1,6 fois, plafond atteint à 600 ms de retard). Échap et un redémarrage coupent la voix ; une annonce ne coupe jamais la précédente.

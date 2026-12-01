@@ -34,11 +34,14 @@ export interface AppOptions {
   readonly exclude: string[] | undefined;
 }
 
-/** Reads the application options from a URL query string such as `?speech=piper&words=50`. */
+/**
+ * Reads the application options from a URL query string such as `?speech=synth&words=50`.
+ * The Piper clips are the default voice; only `speech=synth` asks for the browser synthesizer.
+ */
 export function parseOptions(search: string): AppOptions {
   const params = new URLSearchParams(search);
   return {
-    speech: params.get("speech") === "piper" ? "piper" : "synth",
+    speech: params.get("speech") === "synth" ? "synth" : "piper",
     debug: params.get("debug") === "1",
     showNext: parseFlag(params.get("showNext")),
     words: parseWordCount(params.get("words")),

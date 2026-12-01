@@ -4,7 +4,7 @@ import { parseOptions } from "./options";
 describe("parseOptions", () => {
   it("returns the defaults for an empty query string", () => {
     expect(parseOptions("")).toEqual({
-      speech: "synth",
+      speech: "piper",
       debug: false,
       showNext: undefined,
       words: 30,
@@ -17,8 +17,8 @@ describe("parseOptions", () => {
   });
 
   it("reads every parameter", () => {
-    expect(parseOptions("?speech=piper&debug=1&showNext=1&words=50&lead=300&mode=learn&layout=ergol&adaptive=0&exclude=%C5%93%C3%AF")).toEqual({
-      speech: "piper",
+    expect(parseOptions("?speech=synth&debug=1&showNext=1&words=50&lead=300&mode=learn&layout=ergol&adaptive=0&exclude=%C5%93%C3%AF")).toEqual({
+      speech: "synth",
       debug: true,
       showNext: true,
       words: 50,
@@ -59,11 +59,15 @@ describe("parseOptions", () => {
   });
 
   it("accepts a query string without the leading question mark", () => {
-    expect(parseOptions("speech=piper").speech).toBe("piper");
+    expect(parseOptions("speech=synth").speech).toBe("synth");
   });
 
-  it.each(["", "espeak", "PIPER", "piper "])("falls back to the synthesizer for speech=%j", (value) => {
-    expect(parseOptions(`?speech=${encodeURIComponent(value)}`).speech).toBe("synth");
+  it("plays the Piper clips with speech=piper", () => {
+    expect(parseOptions("?speech=piper").speech).toBe("piper");
+  });
+
+  it.each(["", "espeak", "SYNTH", "synth "])("falls back to the Piper clips for speech=%j", (value) => {
+    expect(parseOptions(`?speech=${encodeURIComponent(value)}`).speech).toBe("piper");
   });
 
   it("enables debug only with debug=1", () => {
