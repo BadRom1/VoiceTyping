@@ -291,6 +291,7 @@ Architecture hexagonale en trois couches, dans `src/` :
 
 ## Crédits et licences
 
+- **Code.** Le code de ce dépôt est sous [licence MIT](LICENSE) : tous les usages sont permis, y compris commerciaux, à condition de conserver la notice de licence. Les clips audio, eux, suivent la licence de la voix ci-dessous.
 - **Voix.** Les clips sont synthétisés avec la voix Piper `fr_FR-siwis-medium`, distribuée par [rhasspy/piper-voices](https://huggingface.co/rhasspy/piper-voices) sous licence MIT. Elle a été entraînée sur [The SIWIS French Speech Synthesis Database](https://datashare.ed.ac.uk/handle/10283/2353) (Junichi Yamagishi, Pierre-Edouard Honnet, Philip Garner, Alexandros Lazaridis ; Université d'Édimbourg et Idiap, 2017), publiée sous licence [Creative Commons Attribution 4.0 International (CC BY 4.0)](https://creativecommons.org/licenses/by/4.0/deed.fr). Cette licence autorise la redistribution des clips, à condition de créditer le jeu de données : c'est l'objet de ce paragraphe et de la ligne de crédit affichée au bas de l'écran d'accueil du site.
 - **Piper.** Le synthétiseur ([`piper-tts`](https://github.com/OHF-Voice/piper1-gpl)) est sous licence GPL-3.0. Il ne sert qu'à générer les clips et n'est pas distribué avec le site.
 - **ffmpeg et libopus** encodent les clips ; eux non plus ne sont pas distribués avec le site.
