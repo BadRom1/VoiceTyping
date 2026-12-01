@@ -1,4 +1,4 @@
-import type { LearningStateView } from "../../application";
+import type { LearningStateView, WordFocusView } from "../../application";
 import {
   KEYBOARD_LAYOUTS,
   LAYOUT_IDS,
@@ -20,6 +20,8 @@ export interface HomeState {
   readonly learning?: LearningStateView;
   /** Words of the session that Enter would start; a short one cannot pass a level. */
   readonly wordCount?: number;
+  /** The letters a dictation favours; absent when the draw is not adaptive. Shown in dictation only. */
+  readonly wordFocus?: WordFocusView;
 }
 
 export const DEFAULT_HOME_STATE: HomeState = { mode: DEFAULT_MODE, layout: DEFAULT_LAYOUT };

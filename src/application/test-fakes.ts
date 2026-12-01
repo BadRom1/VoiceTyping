@@ -1,5 +1,6 @@
 import {
   PacingPolicy,
+  alphabetOf,
   buildCurricula,
   type Curriculum,
   type LayoutId,
@@ -11,6 +12,7 @@ import {
 import type { ApplicationContext } from "./context";
 import { GetLearningState } from "./get-learning-state";
 import { GetLetterStats } from "./get-letter-stats";
+import { GetWordFocus } from "./get-word-focus";
 import { OnKeystroke } from "./on-keystroke";
 import type {
   ClockPort,
@@ -154,6 +156,8 @@ export interface Harness {
   readonly letterStatsStore: InMemoryLetterStatsStore;
   readonly getLetterStats: GetLetterStats;
   readonly resetLetterStats: ResetLetterStats;
+  /** Its alphabet is made of the letters of the script. */
+  readonly getWordFocus: GetWordFocus;
   /** The view of the session as it stands, without touching it; undefined before any session. */
   view(): SessionView | undefined;
   /** Presses each character of `text` as its own key, without advancing the clock. */
@@ -183,6 +187,7 @@ export function createHarness(
     lessonWords: lessonSource,
     learningProgress: learningStore,
     curricula,
+    wordAlphabet: alphabetOf(script),
   };
   const onKeystroke = new OnKeystroke(context);
   return {
@@ -200,6 +205,7 @@ export function createHarness(
     letterStatsStore,
     getLetterStats: new GetLetterStats(context),
     resetLetterStats: new ResetLetterStats(context),
+    getWordFocus: new GetWordFocus(context),
     view: () => (store.current === undefined ? undefined : toSessionView(store.current, policy)),
     press(text) {
       let view: SessionView | undefined;

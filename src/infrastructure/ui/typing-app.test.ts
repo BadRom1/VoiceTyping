@@ -17,6 +17,9 @@ describe("TypingApp", () => {
   let confirmAnswer: boolean;
   let savedModes: AppMode[];
   let savedLayouts: LayoutId[];
+  /** False for a page opened with the adaptive draw turned off. */
+  let adaptive: boolean;
+  let excludedChanges: string[][];
 
   const press = (key: string) => document.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
   const type = (text: string) => {
@@ -36,10 +39,12 @@ describe("TypingApp", () => {
       resetLetterStats: harness.resetLetterStats,
       getLearningState: harness.getLearningState,
       setLearningLevel: harness.setLearningLevel,
+      ...(adaptive && { getWordFocus: harness.getWordFocus }),
       mode,
       layout,
       onModeChange: (changed) => savedModes.push(changed),
       onLayoutChange: (changed) => savedLayouts.push(changed),
+      onExcludedLettersChange: (letters) => excludedChanges.push(letters),
       confirm: (message) => {
         confirmations.push(message);
         return confirmAnswer;
@@ -68,6 +73,8 @@ describe("TypingApp", () => {
     confirmAnswer = true;
     savedModes = [];
     savedLayouts = [];
+    adaptive = true;
+    excludedChanges = [];
   });
 
   afterEach(() => {
@@ -506,6 +513,95 @@ describe("TypingApp", () => {
       resetButton().click();
       expect(confirmations).toEqual([]);
       expect(harness.letterStatsStore.saved).toEqual([]);
+    });
+  });
+
+  describe("excluded letters", () => {
+    const toggles = () => Array.from(root.querySelectorAll<HTMLButtonElement>("button.excluded-letter"));
+    const pressed = () => toggles().map((button) => button.getAttribute("aria-pressed"));
+
+    beforeEach(() => {
+      const choices = [
+        { letter: "ï", wordCount: 1 },
+        { letter: "œ", wordCount: 6 },
+      ];
+      view = new AppView(root, { showNext: false, excludedLetters: { choices, excluded: ["œ"] } });
+    });
+
+    it("reports a toggled letter with the whole new set, and shows it", () => {
+      start();
+      toggles()[0]?.click();
+      expect(excludedChanges).toEqual([["ï", "œ"]]);
+      expect(pressed()).toEqual(["true", "true"]);
+      toggles()[1]?.click();
+      expect(excludedChanges).toEqual([["ï", "œ"], ["ï"]]);
+      expect(pressed()).toEqual(["true", "false"]);
+    });
+
+    it("does not start a session when Enter is pressed on a toggle", () => {
+      start();
+      const button = toggles()[0] as HTMLButtonElement;
+      button.focus();
+      const event = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+      button.dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(false);
+      expect(screen()).toBe("home");
+    });
+
+    it("ignores a toggle during a session and on the summary screen", () => {
+      start(1);
+      press("Enter");
+      toggles()[0]?.click();
+      type("le ");
+      expect(screen()).toBe("summary");
+      toggles()[0]?.click();
+      expect(excludedChanges).toEqual([]);
+      expect(pressed()).toEqual(["false", "true"]);
+    });
+
+    it("ignores a toggle once stopped", () => {
+      start();
+      app.stop();
+      toggles()[0]?.click();
+      expect(excludedChanges).toEqual([]);
+    });
+  });
+
+  describe("favoured letters", () => {
+    const line = () => root.querySelector<HTMLElement>(".word-focus") as HTMLElement;
+    const stat = (attempts: number, errors = 0) => ({ attempts, errors, timedHits: 0, totalMs: 0 });
+
+    it("names the letters the dictation favours on the home screen", () => {
+      harness = createHarness(["le", "été"]);
+      harness.letterStatsStore.data = { version: 1, letters: { e: stat(40, 8), é: stat(40), l: stat(40), t: stat(1) } };
+      start();
+      expect(line().hidden).toBe(false);
+      expect(line().textContent).toBe("Mots favorisés — pas encore tapées : t · plus de fautes : e");
+    });
+
+    it("shows nothing when the adaptive draw is off", () => {
+      adaptive = false;
+      start();
+      expect(line().hidden).toBe(true);
+    });
+
+    it("shows nothing in learning mode", () => {
+      start(2, "learn");
+      expect(line().hidden).toBe(true);
+    });
+
+    it("is brought up to date by a finished session and by a reset", () => {
+      harness = createHarness(["le", "le"]);
+      harness.letterStatsStore.data = { version: 1, letters: { e: stat(1), l: stat(1) } };
+      start(1);
+      expect(line().textContent).toBe("Mots favorisés — pas encore tapées : e, l");
+      press("Enter");
+      type("le ");
+      press("Escape");
+      expect(screen()).toBe("home");
+      expect(line().hidden).toBe(true);
+      root.querySelector<HTMLButtonElement>("button.reset-stats")?.click();
+      expect(line().textContent).toBe("Mots favorisés — pas encore tapées : e, l");
     });
   });
 

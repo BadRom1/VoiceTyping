@@ -1,4 +1,4 @@
-import { DEFAULT_WORD_COUNT, isLayoutId, type LayoutId } from "../../domain";
+import { DEFAULT_WORD_COUNT, isBaseLetter, isLayoutId, type LayoutId } from "../../domain";
 
 export type SpeechMode = "synth" | "piper";
 
@@ -25,6 +25,13 @@ export interface AppOptions {
   readonly mode: AppMode | undefined;
   /** Keyboard layout of the learning mode; undefined when the URL does not say, as for `mode`. */
   readonly layout: LayoutId | undefined;
+  /** Whether a dictation favours the letters to work on and those not typed much yet; only `adaptive=0` turns it off. */
+  readonly adaptive: boolean;
+  /**
+   * Letters whose words are left out, a–z and whitespace apart; undefined when the URL does not
+   * say: the stored choice then applies. Whether the word list holds them is not known here.
+   */
+  readonly exclude: string[] | undefined;
 }
 
 /** Reads the application options from a URL query string such as `?speech=piper&words=50`. */
@@ -38,6 +45,8 @@ export function parseOptions(search: string): AppOptions {
     lead: parseLead(params.get("lead")),
     mode: parseMode(params.get("mode")),
     layout: parseLayout(params.get("layout")),
+    adaptive: params.get("adaptive") !== "0",
+    exclude: parseExclude(params.get("exclude")),
   };
 }
 
@@ -47,6 +56,13 @@ function parseMode(value: string | null): AppMode | undefined {
 
 function parseLayout(value: string | null): LayoutId | undefined {
   return isLayoutId(value) ? value : undefined;
+}
+
+function parseExclude(value: string | null): string[] | undefined {
+  if (value === null) {
+    return undefined;
+  }
+  return [...new Set(value.normalize("NFC"))].filter((letter) => !isBaseLetter(letter) && !/\s/u.test(letter));
 }
 
 function parseFlag(value: string | null): boolean | undefined {

@@ -27,7 +27,7 @@ pnpm preview      # sert dist/ en local
 
 `dist/` doit être servi par un serveur HTTP (`pnpm preview` ou n'importe quel serveur statique) : la page ne fonctionne pas ouverte en `file://`. Pour le mode Piper, génère les clips **avant** `pnpm build` : ils sont copiés depuis `public/clips/`.
 
-Clavier : **Entrée** pour commencer ou recommencer, **espace** pour valider un mot, **Échap** pour abandonner. Tab atteint le choix du mode, celui de la disposition et les boutons de niveau, puis les boutons des statistiques et la case « afficher le mot à venir » ; sur un bouton, Entrée l'actionne au lieu de lancer une session. Sur un bouton radio ou la case à cocher, Entrée lance la session et les flèches changent le choix.
+Clavier : **Entrée** pour commencer ou recommencer, **espace** pour valider un mot, **Échap** pour abandonner. Tab atteint le choix du mode, celui de la disposition et les boutons de niveau, puis les boutons des statistiques, les bascules des lettres exclues et la case « afficher le mot à venir » ; sur un bouton, Entrée l'actionne au lieu de lancer une session. Sur un bouton radio ou la case à cocher, Entrée lance la session et les flèches changent le choix.
 
 Pendant la session, le WPM affiché est le WPM glissant brut, mis à jour à chaque validation (0 pendant le premier mot). Le résumé final donne le WPM net.
 
@@ -39,6 +39,50 @@ Chaque frappe est rattachée à la lettre qui était **attendue** à cet endroit
 - **Écran d'accueil** : dès qu'un cumul existe, le même tableau, replié sous « Statistiques par lettre », avec un bouton « Réinitialiser » (après confirmation).
 
 Une session abandonnée avec Échap n'est pas comptée. Le cumul est enregistré dans le navigateur (`localStorage`) : il est propre à ce navigateur et à cette adresse, et rien ne quitte la machine.
+
+## Tirage adaptatif
+
+En dictée, une partie des mots est choisie pour faire taper certaines lettres, d'après le cumul des statistiques par lettre. Le tirage se fait en deux temps.
+
+1. **Les lettres visées.** Chaque lettre de la liste de mots reçoit un poids, nul le plus souvent :
+   - *pas encore tapée* : une lettre tapée moins de 2 fois (`COVERAGE_TARGET`) pèse 1 (`COVERAGE_WEIGHT`) par occurrence manquante, soit 2 si elle n'a jamais été tapée ;
+   - *plus de fautes que les autres* : pour une lettre qui a au moins 5 essais, le taux d'erreur est lissé, erreurs / (essais + 10), puis comparé à la **médiane** de ces taux ; la lettre pèse 20 (`WEAK_WEIGHT`) × l'écart au-dessus de la médiane. Dix points de fautes de plus que la médiane pèsent donc 2, autant qu'une lettre jamais tapée. La mesure est relative : qui fait 5 % de fautes partout n'a aucune lettre visée pour cette raison, et pour qui n'en fait presque pas, toute lettre fautive ressort.
+2. **Le mot.** Avec une probabilité de 55 % (`FOCUS_SHARE`), et s'il y a au moins une lettre visée, une lettre est tirée au prorata des poids, puis un mot au hasard parmi ceux qui la contiennent. Sinon, le mot est tiré uniformément dans la liste. Au moins 45 % des mots restent donc ordinaires, quel que soit le profil, et sans lettre visée le tirage est uniforme.
+
+Un mot ne revient jamais dans les 30 tirages suivants : au plus une fois par session de 30 mots. Les mots déjà tirés mais pas encore comptés dans le cumul (qui n'est mis à jour qu'en fin de session) comptent comme tapés : une lettre rare n'est plus visée dès qu'elle est sortie deux fois, même au cours d'une longue session.
+
+Sur l'accueil, en dictée, une ligne nomme les lettres visées, les plus lourdes d'abord : « Mots favorisés — pas encore tapées : ï, à, û · plus de fautes : g, q » (5 lettres au plus par catégorie). Ce sont exactement celles du tirage ; la ligne disparaît quand il n'y en a pas. Le tableau « À travailler » des statistiques garde, lui, sa règle absolue (précision inférieure à 95 %).
+
+Mesuré par les tests sur la vraie liste, pour des sessions de 30 mots, sur 150 simulations :
+
+| Situation                                                              | Mesure                                   |
+| ---------------------------------------------------------------------- | ---------------------------------------- |
+| Profil vide : toutes les lettres rencontrées après 1 / 2 / 4 sessions  | 1 % / 99 % / 100 % des simulations       |
+| Profil vide : chaque lettre tapée 2 fois après 2 / 4 sessions          | 58 % / 100 % des simulations             |
+| Profil vide : mots contenant une lettre rare, sessions 1 à 4           | 33 %, 34 %, 8 %, 7 % (au hasard : 6,5 %) |
+| Profil existant (40 sessions au hasard) : mots contenant une lettre rare | 10 % à la première session             |
+| Première session de 100 mots : « maïs », seul mot en « ï »             | 2 fois dans 98 % des cas, 3 sinon         |
+| 5 % de fautes partout, 15 % sur « g » et « q »                         | ces mots sortent 2,9 fois plus qu'au hasard |
+| 2 % de fautes partout, 15 % sur « ç » et « y »                         | ces mots sortent 11,6 fois plus qu'au hasard |
+
+Une lettre « rare » est ici une lettre présente dans 12 mots au plus : à â ç î ï ô œ û y z.
+
+Limites :
+
+- la liste ne contient aucun mot avec « k » ni « w », qui ne sont donc jamais visées en dictée, même si le mode apprentissage les a fait taper ;
+- les simulations de couverture supposent une frappe sans faute ; une frappe décalée (lettre oubliée ou en trop) ne compte pour aucune lettre, et la couverture réelle est un peu plus lente ;
+- viser une lettre très fréquente change peu le tirage : « e » est déjà dans deux mots sur trois ;
+- un mot abandonné avec Échap n'est pas compté dans le cumul, mais reste compté comme tiré jusqu'à la fin de session suivante.
+
+`?adaptive=0` revient au tirage uniforme et retire la ligne de l'accueil. Le mode apprentissage n'est pas concerné.
+
+## Lettres exclues
+
+Certaines lettres n'ont pas de touche sur tous les claviers. Sur l'accueil, « Lettres exclues » propose une bascule par lettre de la liste hors a–z (à â ç é è ê î ï ô œ û), avec le nombre de mots qu'elle retire (« œ — 6 mots »). **« œ » est exclue par défaut.**
+
+Les mots contenant une lettre exclue sont retirés de la liste avant tout le reste : ils ne sont plus proposés en dictée (tirage adaptatif ou uniforme) ni en apprentissage, la lettre n'est plus visée, et elle disparaît du dernier niveau d'apprentissage. Les statistiques déjà enregistrées pour elle restent affichées. En mode Piper, rien n'est à régénérer : les clips des mots retirés restent simplement inutilisés.
+
+Le choix est enregistré dans le navigateur (`localStorage`). Changer une bascule **recharge la page** : c'est la façon la plus simple de reconstruire tout ce qui dépend de la liste. `?exclude=œï` impose l'exclusion pour cette ouverture, `?exclude=` n'exclut rien ; les caractères qui ne sont pas des lettres hors a–z de la liste sont ignorés. Si une bascule est changée alors que l'URL porte `exclude`, le paramètre est retiré au rechargement, sans quoi il l'emporterait sur le choix qui vient d'être fait. Si l'exclusion ne laissait aucun mot, elle serait ignorée et l'application le signalerait.
 
 ## Mode apprentissage
 
@@ -52,7 +96,7 @@ Sur l'écran d'accueil, « Apprentissage » remplace la dictée de mots tirés a
 | AZERTY      | fj, dk, sl, qm, gh, ru, ei, zo, ap, ty, v, c, x, w, bn       |
 | Ergo-L      | nr, et, si, au, fl, pm, od, c, qy, wj, vh, g, x, zk, b       |
 
-Le **niveau 16** est le même pour les trois : toutes les lettres accentuées de la liste de mots (é è ê à ç î ô œ…). Elles viennent en dernier parce que leur saisie dépend de la disposition : rangée des chiffres en AZERTY, touche morte ★ en Ergo-L, variante internationale en QWERTY. Le schéma du clavier ne les montre pas.
+Le **niveau 16** est le même pour les trois : toutes les lettres accentuées de la liste de mots (é è ê à ç î ô…), sauf les [lettres exclues](#lettres-exclues). Elles viennent en dernier parce que leur saisie dépend de la disposition : rangée des chiffres en AZERTY, touche morte ★ en Ergo-L, variante internationale en QWERTY. Le schéma du clavier ne les montre pas.
 
 **Ce qu'on tape.** Tant que les lettres débloquées forment moins de 15 mots de la liste, il n'y a pas assez de vrais mots : la session propose des **suites de lettres** de 2 à 5 lettres (uniquement des suites quand aucun mot n'est possible, moitié suites, moitié mots entre 1 et 14 mots). Ces suites ne sont **pas dictées** — l'écran l'indique sous le mot — alors que les vrais mots le sont comme en dictée. À partir de 15 mots, la session est faite de vrais mots, dont environ 70 % visent une lettre nouvelle du niveau. Ergo-L y arrive bien plus tôt qu'AZERTY ou QWERTY, ses voyelles étant sur la rangée de repos : niveau 3 (24 mots), contre le niveau 7 en AZERTY (53 mots) et en QWERTY (60 mots).
 
@@ -85,10 +129,12 @@ L'écran de fin annonce « Niveau k réussi — nouvelles lettres : … » ou di
 | `debug`    | `1`                         | —       | Panneau de latence (voir plus bas)                                              |
 | `mode`     | `dictation`, `learn`        | —       | Mode à l'ouverture ; sinon le dernier choix, mémorisé (`dictation` au départ)   |
 | `layout`   | `qwerty`, `azerty`, `ergol` | —       | Disposition du mode apprentissage ; sinon le dernier choix (`azerty` au départ) |
+| `adaptive` | `0`                         | —       | `0` : tirage uniforme en dictée, sans le tirage adaptatif                       |
+| `exclude`  | lettres hors a–z, ou vide   | —       | Lettres exclues pour cette ouverture ; sinon le choix mémorisé (`œ` au départ)  |
 
 Exemples : `http://localhost:5173/?speech=piper&words=50&debug=1`, `http://localhost:5173/?mode=learn&layout=ergol`
 
-`mode` et `layout` ne fixent que l'état de départ : ils ne sont pas enregistrés, et un choix fait ensuite sur la page l'est.
+`mode`, `layout` et `exclude` ne fixent que l'état de départ : ils ne sont pas enregistrés, et un choix fait ensuite sur la page l'est.
 
 `lead` se règle à l'oreille : plus la valeur est grande, plus le mot suivant est annoncé tôt dans le mot en cours (`?lead=600`), plus elle est petite, plus il l'est tard (`?lead=300`).
 
@@ -162,9 +208,9 @@ env PIPER_VOICE=fr_FR-tom-medium pnpm generate-clips
 
 Architecture hexagonale en trois couches, dans `src/` :
 
-- `domain/` : le métier pur (`Word`, qui sait s'il est dicté ou seulement affiché, `TypingSession` et son journal de frappes, `PacingPolicy`, `LetterStats`, calculs de WPM ; pour l'apprentissage : `KeyboardLayout` et le registre des trois dispositions, `Curriculum` et `Lesson`, `LessonWordPicker` et `drillSequence` (quoi faire taper), `evaluateLesson` (niveau réussi ou non), `LearningProgress`). Aucune dépendance.
-- `application/` : les cas d'usage (`StartSession`, `OnKeystroke`, `GetLetterStats`, `ResetLetterStats`, `GetLearningState`, `SetLearningLevel`) et les six **ports** qu'ils attendent de l'extérieur : `SpeechPort` (dire un mot), `ClockPort` (l'heure, pour horodater les frappes), `WordSourcePort` (le mot suivant), `LetterStatsStorePort` (charger et enregistrer le cumul des statistiques par lettre), `LessonWordSourcePort` (ce qu'une leçon fait taper : un mot dicté ou une suite de lettres non dictée), `LearningProgressPort` (charger et enregistrer le niveau atteint par disposition). Ne dépend que du domaine.
-- `infrastructure/` : les adaptateurs. Horloge (`performance.now()`), mots (tirage aléatoire, tampon d'avance, tirage par leçon qui n'apporte que le hasard et la liste), parole (synthèse du navigateur, clips Piper), stockage (`localStorage`), interface DOM, lecture des paramètres d'URL.
+- `domain/` : le métier pur (`Word`, qui sait s'il est dicté ou seulement affiché, `TypingSession` et son journal de frappes, `PacingPolicy`, `LetterStats`, `letterTargets` et `AdaptiveWordPicker` (quelles lettres viser, quel mot dicter), `withoutLetters` (liste sans les lettres exclues), calculs de WPM ; pour l'apprentissage : `KeyboardLayout` et le registre des trois dispositions, `Curriculum` et `Lesson`, `LessonWordPicker` et `drillSequence` (quoi faire taper), `evaluateLesson` (niveau réussi ou non), `LearningProgress`). Aucune dépendance.
+- `application/` : les cas d'usage (`StartSession`, `OnKeystroke`, `GetLetterStats`, `ResetLetterStats`, `GetWordFocus`, `GetLearningState`, `SetLearningLevel`) et les six **ports** qu'ils attendent de l'extérieur : `SpeechPort` (dire un mot), `ClockPort` (l'heure, pour horodater les frappes), `WordSourcePort` (le mot suivant), `LetterStatsStorePort` (charger et enregistrer le cumul des statistiques par lettre), `LessonWordSourcePort` (ce qu'une leçon fait taper : un mot dicté ou une suite de lettres non dictée), `LearningProgressPort` (charger et enregistrer le niveau atteint par disposition). Ne dépend que du domaine.
+- `infrastructure/` : les adaptateurs. Horloge (`performance.now()`), mots (choix de la liste sans les lettres exclues, tirage adaptatif, tirage uniforme, tampon d'avance, tirage par leçon qui n'apporte que le hasard et la liste), parole (synthèse du navigateur, clips Piper), stockage (`localStorage`), interface DOM, lecture des paramètres d'URL.
 
 `src/main.ts` est la racine de composition : il choisit les adaptateurs et les branche sur les cas d'usage, rien d'autre.
 
@@ -189,6 +235,10 @@ Architecture hexagonale en trois couches, dans `src/` :
 - **Vitesse par lettre : seuil de 2000 ms.** Le temps d'une lettre est le délai depuis la touche précédente, quelle qu'elle soit : lettre, Backspace, accent ou espace de validation (qui sert de repère sans être une lettre). Seules comptent les frappes correctes, et seulement si ce délai ne dépasse pas 2000 ms : au-delà c'est une pause (hésitation, écoute du mot), pas la vitesse du doigt. La toute première frappe d'une session n'a pas de délai. Conséquence assumée : la première lettre d'un mot inclut le temps de réaction au mot.
 - **Backspace ne rembourse rien**, ici non plus : la frappe fausse reste comptée pour la lettre attendue, et la lettre retapée compte comme un nouvel essai.
 - **Cumul en stockage local, versionné.** Le cumul est un petit objet JSON (`version`, puis quatre compteurs par lettre) sous la clé `voicetyping.letterStats.v1`. Il est lu à chaque affichage de l'accueil et à la fin d'une session ; il est écrit à la fin d'une session (une seule fois) et à la réinitialisation. Contenu illisible ou d'une autre version : le cumul repart de zéro, sans erreur. Une lettre aux compteurs incohérents est écartée seule, les autres sont gardées. Stockage indisponible (navigation privée, quota) : les statistiques de la session s'affichent quand même, seul le cumul n'est pas conservé.
+- **Tirage adaptatif derrière un port inchangé.** `WordSourcePort.next()` reste sans paramètre : c'est l'adaptateur `AdaptiveWordSource` qui lit le cumul des statistiques à chaque tirage (une session finie ou une réinitialisation compte aussitôt) ; le choix du mot est délégué à `AdaptiveWordPicker`, fonction pure du domaine dont le hasard est un paramètre. L'adaptateur garde deux mémoires : ses 30 derniers tirages, jamais redonnés, et les mots tirés depuis le dernier changement du cumul (200 au plus), que les statistiques ne connaissent pas encore — il la vide quand le total d'essais du cumul change, ce qui évite de compter deux fois les mots d'une session finie.
+- **Insistance bornée par construction.** Le tirage en deux temps (une lettre visée, puis un mot qui la contient) plafonne la part des mots choisis à `FOCUS_SHARE`, quels que soient le profil et la rareté des lettres ; une pondération des mots par rareté faisait revenir « maïs » jusqu'à trois fois par session. 0,55 plutôt que 0,5 : à 0,5, un profil vide ne rencontre toutes les lettres en deux sessions que dans un peu moins de 95 % des cas.
+- **Faiblesse relative à la médiane.** Un seuil absolu (95 %) désigne une quinzaine de lettres chez qui fait 5 % de fautes partout, par simple bruit. Le tirage compare donc chaque lettre aux autres, avec un taux lissé pour qu'une faute sur six essais ne pèse pas comme dix sur soixante. Le tableau « À travailler » garde sa règle absolue, plus simple à lire.
+- **Lettres exclues : filtrer la liste, recharger la page.** Les mots sont retirés une fois, au câblage, avant de construire les sources, l'alphabet visé et les niveaux d'apprentissage : aucun de ces éléments ne connaît l'exclusion. En contrepartie, un changement recharge la page.
 - **Ordre d'apprentissage dérivé de la grille, pas d'une liste par disposition.** Une disposition n'est qu'une donnée : trois rangées de dix touches. Une fonction pure en tire les groupes de lettres (repos → haut → bas ; index → majeurs → annulaires → auriculaires → colonne intérieure, soit les paires de colonnes 4-7, 3-8, 2-9, 1-10, 5-6). Ajouter une disposition, c'est ajouter trois lignes. Limite assumée : l'ordre suit les doigts, pas la fréquence des lettres en français — d'où des premiers niveaux sans voyelle en AZERTY et en QWERTY.
 - **Suites de lettres tant qu'il y a moins de 15 vrais mots.** Elles sont tirées par une fonction pure du domaine (le hasard est un paramètre) : 2 à 5 lettres débloquées, au moins une nouvelle, jamais trois fois la même de suite.
 - **« Dicté ou non » est porté par le mot.** Un `Word` sait s'il est dicté (`spoken`). Une suite de lettres ne l'est pas : elle n'a pas de clip Piper et la synthèse du navigateur la lirait mal. Les cas d'usage ne la prononcent donc pas (elle est marquée annoncée sans un son), et la vue dit à l'interface si le mot courant et le mot à venir sont dictés. Une suite qui tombe par hasard sur un mot de la liste (« et », « te ») est un mot : elle est dictée. En dictée, tous les mots le sont : rien ne change.

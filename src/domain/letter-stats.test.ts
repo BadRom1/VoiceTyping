@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { Keystroke } from "./keystroke";
-import { LETTER_STATS_VERSION, LetterStats, MAX_TIMED_GAP_MS } from "./letter-stats";
+import {
+  GOOD_LETTER_ACCURACY,
+  LETTER_STATS_VERSION,
+  LetterStats,
+  MAX_TIMED_GAP_MS,
+  WEAK_LETTER_MIN_ATTEMPTS,
+  isWeakLetter,
+} from "./letter-stats";
 import { TypingSession } from "./typing-session";
 import { Word } from "./word";
 
@@ -251,5 +258,40 @@ describe("LetterStats", () => {
       );
       expect(LetterStats.fromSnapshot(hostile).letters()).toEqual([]);
     });
+  });
+});
+
+describe("isWeakLetter", () => {
+  const stats = (attempts: number, errors: number) =>
+    LetterStats.fromSnapshot({ version: 1, letters: { e: { attempts, errors, timedHits: 0, totalMs: 0 } } });
+
+  it("is true from the minimum of attempts on, below the good accuracy", () => {
+    expect(isWeakLetter(stats(WEAK_LETTER_MIN_ATTEMPTS, 1), "e")).toBe(true);
+    expect(isWeakLetter(stats(100, 6), "e")).toBe(true);
+  });
+
+  it("is false below the minimum of attempts, whatever the accuracy", () => {
+    expect(isWeakLetter(stats(WEAK_LETTER_MIN_ATTEMPTS - 1, 4), "e")).toBe(false);
+  });
+
+  it("is false at the good accuracy and above", () => {
+    expect(GOOD_LETTER_ACCURACY).toBe(0.95);
+    expect(isWeakLetter(stats(100, 5), "e")).toBe(false);
+    expect(isWeakLetter(stats(100, 0), "e")).toBe(false);
+  });
+
+  it("is false for a letter never typed", () => {
+    expect(isWeakLetter(LetterStats.empty(), "e")).toBe(false);
+  });
+});
+
+describe("totalAttempts", () => {
+  it("is 0 for empty stats", () => {
+    expect(LetterStats.empty().totalAttempts()).toBe(0);
+  });
+
+  it("sums the attempts of every letter", () => {
+    const stat = (attempts: number) => ({ attempts, errors: 0, timedHits: 0, totalMs: 0 });
+    expect(LetterStats.fromSnapshot({ version: 1, letters: { e: stat(3), é: stat(4), k: stat(1) } }).totalAttempts()).toBe(8);
   });
 });

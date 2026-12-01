@@ -17,6 +17,11 @@ export const LETTER_STATS_VERSION = 1;
 /** A correct keystroke slower than this followed a pause: it says nothing of the speed on that letter. */
 export const MAX_TIMED_GAP_MS = 2000;
 
+/** From this accuracy on, a letter is doing well. */
+export const GOOD_LETTER_ACCURACY = 0.95;
+/** Below this, one slip weighs too much for a letter to be singled out. */
+export const WEAK_LETTER_MIN_ATTEMPTS = 5;
+
 /** Plain JSON form of the stats, for storage. */
 export interface LetterStatsSnapshot {
   readonly version: typeof LETTER_STATS_VERSION;
@@ -88,6 +93,15 @@ export class LetterStats {
     return this.entries.get(letter);
   }
 
+  /** Attempts on every letter together: it changes whenever keystrokes are added, and on a reset. */
+  totalAttempts(): number {
+    let total = 0;
+    for (const stat of this.entries.values()) {
+      total += stat.attempts;
+    }
+    return total;
+  }
+
   /** The known letters, in French alphabetical order. */
   letters(): string[] {
     return [...this.entries.keys()].sort(compareLetters);
@@ -115,6 +129,12 @@ export class LetterStats {
     }
     return { version: LETTER_STATS_VERSION, letters };
   }
+}
+
+/** A letter worth practising: typed often enough to be judged, and not yet at a good accuracy. */
+export function isWeakLetter(stats: LetterStats, letter: string): boolean {
+  const attempts = stats.get(letter)?.attempts ?? 0;
+  return attempts >= WEAK_LETTER_MIN_ATTEMPTS && stats.accuracy(letter) < GOOD_LETTER_ACCURACY;
 }
 
 /** French alphabetical order, with the code points as a deterministic tie-break. */

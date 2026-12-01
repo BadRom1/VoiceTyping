@@ -1,16 +1,20 @@
 import type { LetterStatsView, SessionSummary, SessionView } from "../../application";
-import type { LayoutId } from "../../domain";
+import type { ExcludableLetter, LayoutId } from "../../domain";
 import type { AppMode } from "../config/options";
+import { ExcludedLettersPanel } from "./excluded-letters-panel";
 import { element, percent } from "./format";
 import { DEFAULT_HOME_STATE, LearningHome, type HomeState, type LevelStep } from "./learning-home";
 import { DRILL_NOTE, lessonReminder, lessonResult } from "./learning-messages";
 import { LetterStatsPanel } from "./letter-stats-panel";
+import { wordFocusLine } from "./word-focus-line";
 import { renderWpmChart } from "./wpm-chart";
 
 export interface AppViewOptions {
   /** Initial state of « afficher le mot à venir ». */
   readonly showNext: boolean;
   readonly onShowNextChange?: (showNext: boolean) => void;
+  /** The letters that may be left out of the word list, and those that are; without any, no such section. */
+  readonly excludedLetters?: { readonly choices: readonly ExcludableLetter[]; readonly excluded: readonly string[] };
 }
 
 const DICTATION_HINT = "Écoute le mot, tape-le, puis valide avec espace. Échap pour abandonner.";
@@ -52,7 +56,9 @@ export class AppView {
   private readonly homeLetters = new LetterStatsPanel();
   private readonly homeDetails: HTMLDetailsElement;
   private readonly homeHint: HTMLElement;
+  private readonly wordFocus: HTMLElement;
   private readonly learningHome: LearningHome;
+  private readonly excludedLetters: ExcludedLettersPanel | undefined;
   private readonly lessonReminder: HTMLElement;
   private readonly drillNote: HTMLElement;
   private readonly learningStatus: HTMLElement;
@@ -80,16 +86,19 @@ export class AppView {
 
     const home = this.screen("home");
     this.homeHint = element("p", "hint", DICTATION_HINT);
+    this.wordFocus = element("p", "word-focus");
+    this.wordFocus.hidden = true;
     this.learningHome = new LearningHome(this.input);
     home.append(
       element("h1", "title", "VoiceTyping"),
       element("p", "prompt", "Appuie sur Entrée pour commencer"),
       this.homeHint,
+      this.wordFocus,
       this.learningHome.modeChoice,
       this.learningHome.layoutChoice,
       this.learningHome.panel,
     );
-    this.homeDetails = element("details", "letters-home");
+    this.homeDetails = element("details", "fold letters-home");
     this.homeDetails.hidden = true;
     const reset = element("button", "reset-stats", "Réinitialiser");
     reset.type = "button";
@@ -100,6 +109,11 @@ export class AppView {
     foldSummary.append(foldMarker, element("span", "summary-label", "Statistiques par lettre"));
     this.homeDetails.append(foldSummary, this.homeLetters.element, reset);
     home.append(this.homeDetails);
+    const { choices = [], excluded = [] } = options.excludedLetters ?? {};
+    this.excludedLetters = choices.length > 0 ? new ExcludedLettersPanel(choices, excluded) : undefined;
+    if (this.excludedLetters !== undefined) {
+      home.append(this.excludedLetters.element);
+    }
 
     const typing = this.screen("typing");
     const stats = element("div", "stats");
@@ -171,6 +185,9 @@ export class AppView {
   showHome(lifetimeLetterStats: LetterStatsView = { letters: [], toWorkOn: [] }, state: HomeState = DEFAULT_HOME_STATE): void {
     this.learningHome.update(state);
     setText(this.homeHint, state.mode === "learn" ? LEARNING_HINT : DICTATION_HINT);
+    const focus = state.mode === "dictation" && state.wordFocus !== undefined ? wordFocusLine(state.wordFocus) : undefined;
+    setText(this.wordFocus, focus ?? "");
+    this.wordFocus.hidden = focus === undefined;
     this.homeLetters.update(lifetimeLetterStats);
     this.homeDetails.hidden = lifetimeLetterStats.letters.length === 0;
     this.show("home");
@@ -187,6 +204,18 @@ export class AppView {
 
   onLayoutChange(handler: (layout: LayoutId) => void): void {
     this.learningHome.onLayoutChange = handler;
+  }
+
+  /** Registers what a toggle of « Lettres exclues » does: it is given the set the click asks for. */
+  onExcludedLettersChange(handler: (letters: string[]) => void): void {
+    if (this.excludedLetters !== undefined) {
+      this.excludedLetters.onChange = handler;
+    }
+  }
+
+  /** Shows these letters as the excluded ones. */
+  setExcludedLetters(letters: readonly string[]): void {
+    this.excludedLetters?.setExcluded(letters);
   }
 
   /** Registers what the « Niveau précédent » and « Niveau suivant » buttons do. */

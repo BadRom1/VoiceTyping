@@ -22,4 +22,6 @@ export interface ApplicationContext {
   readonly learningProgress: LearningProgressPort;
   /** The progression of each layout. */
   readonly curricula: Readonly<Record<LayoutId, Curriculum>>;
+  /** The letters of the dictation word list: the only ones whose words can be favoured. */
+  readonly wordAlphabet: readonly string[];
 }

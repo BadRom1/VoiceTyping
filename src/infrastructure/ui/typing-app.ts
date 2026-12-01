@@ -1,4 +1,4 @@
-import type { LearningStateView, LetterStatsView, SessionView, StartSessionRequest } from "../../application";
+import type { LearningStateView, LetterStatsView, SessionView, StartSessionRequest, WordFocusView } from "../../application";
 import type { LayoutId } from "../../domain";
 import type { AppMode } from "../config/options";
 import type { AppView } from "./app-view";
@@ -13,6 +13,8 @@ export interface TypingAppDeps {
   readonly resetLetterStats: { execute(): void };
   readonly getLearningState: { execute(layout: LayoutId): LearningStateView };
   readonly setLearningLevel: { execute(layout: LayoutId, level: number): LearningStateView };
+  /** The letters a dictation favours, named on the home screen; absent when the draw is not adaptive. */
+  readonly getWordFocus?: { execute(): WordFocusView };
   /** Mode the page opens in. */
   readonly mode: AppMode;
   /** Keyboard layout the learning mode opens with. */
@@ -21,6 +23,8 @@ export interface TypingAppDeps {
   readonly onModeChange?: (mode: AppMode) => void;
   /** Called when the user picks another layout, to remember it. */
   readonly onLayoutChange?: (layout: LayoutId) => void;
+  /** Called with the new set when the user toggles an excluded letter, to remember it and apply it. */
+  readonly onExcludedLettersChange?: (letters: string[]) => void;
   /** Asks the user to confirm; `window.confirm` in the browser. */
   readonly confirm: (message: string) => boolean;
   readonly wordCount: number;
@@ -75,6 +79,7 @@ export class TypingApp {
     view.onModeChange((mode) => this.changeMode(mode));
     view.onLayoutChange((layout) => this.changeLayout(layout));
     view.onLevelStep((step) => this.stepLevel(step));
+    view.onExcludedLettersChange((letters) => this.changeExcludedLetters(letters));
     this.showHome();
     input.focus();
   }
@@ -155,10 +160,17 @@ export class TypingApp {
   }
 
   private showHome(): void {
-    const { view, getLetterStats, getLearningState, wordCount } = this.deps;
+    const { view, getLetterStats, getLearningState, getWordFocus, wordCount } = this.deps;
     const { mode, layout } = this;
     const learning = mode === "learn" ? getLearningState.execute(layout) : undefined;
-    view.showHome(getLetterStats.execute(), { mode, layout, wordCount, ...(learning !== undefined && { learning }) });
+    const wordFocus = mode === "dictation" ? getWordFocus?.execute() : undefined;
+    view.showHome(getLetterStats.execute(), {
+      mode,
+      layout,
+      wordCount,
+      ...(learning !== undefined && { learning }),
+      ...(wordFocus !== undefined && { wordFocus }),
+    });
   }
 
   /** The mode, the layout and the level are only offered on the home screen; the focus stays where it is. */
@@ -191,6 +203,15 @@ export class TypingApp {
     const { getLearningState, setLearningLevel } = this.deps;
     setLearningLevel.execute(this.layout, getLearningState.execute(this.layout).level + step);
     this.showHome();
+  }
+
+  /** Like the mode: only from the home screen, a session keeps the words it was started with. */
+  private changeExcludedLetters(letters: string[]): void {
+    if (!this.canChangeLearning()) {
+      return;
+    }
+    this.deps.view.setExcludedLetters(letters);
+    this.deps.onExcludedLettersChange?.(letters);
   }
 
   private resetLetterStats(): void {

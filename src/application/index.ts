@@ -20,6 +20,7 @@ export { StartSession, type StartSessionRequest } from "./start-session";
 export { BACKSPACE_KEY, OnKeystroke, VALIDATE_KEY } from "./on-keystroke";
 export { GetLetterStats } from "./get-letter-stats";
 export { ResetLetterStats } from "./reset-letter-stats";
+export { GetWordFocus, type WordFocusView } from "./get-word-focus";
 export type {
   BlockingLetterView,
   LearningStateView,

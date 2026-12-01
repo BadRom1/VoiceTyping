@@ -395,6 +395,40 @@ describe("AppView", () => {
     });
   });
 
+  describe("excluded letters on the home screen", () => {
+    const CHOICES = [
+      { letter: "ï", wordCount: 1 },
+      { letter: "œ", wordCount: 6 },
+    ];
+    const toggles = () => Array.from(root.querySelectorAll<HTMLButtonElement>("button.excluded-letter"));
+    const pressed = () => toggles().map((button) => button.getAttribute("aria-pressed"));
+
+    it("has no such section when no letter may be excluded", () => {
+      new AppView(root, { showNext: false });
+      expect(root.querySelector(".excluded-letters")).toBeNull();
+    });
+
+    it("offers the letters at the end of the home screen, in both modes", () => {
+      const view = new AppView(root, { showNext: false, excludedLetters: { choices: CHOICES, excluded: ["œ"] } });
+      const section = query('[data-screen="home"] > details.excluded-letters');
+      expect(section).toBe(query('[data-screen="home"]').lastElementChild);
+      expect(pressed()).toEqual(["false", "true"]);
+      view.showHome(NO_LETTERS, { mode: "learn", layout: "azerty" });
+      expect(section.hidden).toBe(false);
+    });
+
+    it("hands a click to the registered handler and shows the set it is then told", () => {
+      const view = new AppView(root, { showNext: false, excludedLetters: { choices: CHOICES, excluded: ["œ"] } });
+      const asked: string[][] = [];
+      view.onExcludedLettersChange((letters) => asked.push(letters));
+      toggles()[0]?.click();
+      expect(asked).toEqual([["ï", "œ"]]);
+      expect(pressed()).toEqual(["false", "true"]);
+      view.setExcludedLetters(["ï", "œ"]);
+      expect(pressed()).toEqual(["true", "true"]);
+    });
+  });
+
   describe("mode and learning controls on the home screen", () => {
     const AZERTY_3: LearningStateView = {
       layout: "azerty",
@@ -423,6 +457,43 @@ describe("AppView", () => {
       expect(query("fieldset.layout-choice").hidden).toBe(true);
       expect(query(".learning-home").hidden).toBe(true);
       expect(query(".hint").textContent).toContain("Écoute le mot");
+    });
+
+    describe("favoured letters", () => {
+      const FOCUS = { unseen: ["x", "z", "œ"], weak: ["e", "t"] };
+
+      it("names them under the hint in dictation", () => {
+        const view = new AppView(root, { showNext: false });
+        view.showHome(NO_LETTERS, { mode: "dictation", layout: "azerty", wordFocus: FOCUS });
+        const line = query(".word-focus");
+        expect(line.hidden).toBe(false);
+        expect(line.textContent).toBe("Mots favorisés — pas encore tapées : x, z, œ · plus de fautes : e, t");
+        expect(query(".hint").nextElementSibling).toBe(line);
+      });
+
+      it("has no line without them, nor when there is nothing to favour", () => {
+        const view = new AppView(root, { showNext: false });
+        expect(query(".word-focus").hidden).toBe(true);
+        view.showHome(NO_LETTERS, { mode: "dictation", layout: "azerty", wordFocus: FOCUS });
+        view.showHome(NO_LETTERS, { mode: "dictation", layout: "azerty" });
+        expect(query(".word-focus").hidden).toBe(true);
+        expect(query(".word-focus").textContent).toBe("");
+        view.showHome(NO_LETTERS, { mode: "dictation", layout: "azerty", wordFocus: { unseen: [], weak: [] } });
+        expect(query(".word-focus").hidden).toBe(true);
+      });
+
+      it("has no line in learning mode", () => {
+        const view = new AppView(root, { showNext: false });
+        view.showHome(NO_LETTERS, { mode: "learn", layout: "azerty", learning: AZERTY_3, wordFocus: FOCUS });
+        expect(query(".word-focus").hidden).toBe(true);
+      });
+
+      it("writes the letters as text, never as markup", () => {
+        const view = new AppView(root, { showNext: false });
+        view.showHome(NO_LETTERS, { mode: "dictation", layout: "azerty", wordFocus: { unseen: [], weak: ["<b>x</b>"] } });
+        expect(query(".word-focus").querySelector("b")).toBeNull();
+        expect(query(".word-focus").textContent).toContain("<b>x</b>");
+      });
     });
 
     it("offers the three layouts as radio buttons in learning mode", () => {

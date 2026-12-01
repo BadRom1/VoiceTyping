@@ -75,6 +75,13 @@ body {
   font-size: 0.9rem;
 }
 
+/* --dim, as the hint above it: at least 4.5:1 on --bg. */
+.word-focus {
+  margin: 0;
+  color: var(--dim);
+  font-size: 0.85rem;
+}
+
 .notice {
   margin: 0;
   padding: 0.6rem 1rem;
@@ -308,7 +315,8 @@ body {
 
 .scope-button:focus-visible,
 .reset-stats:focus-visible,
-.letters-home summary:focus-visible {
+.fold summary:focus-visible,
+.excluded-letter:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 3px;
 }
@@ -391,7 +399,7 @@ body {
   min-width: 0;
 }
 
-.letters-home summary {
+.fold summary {
   display: inline-block;
   color: var(--dim);
   font-size: 0.9rem;
@@ -400,11 +408,11 @@ body {
 }
 
 /* The browser's own marker is replaced by .summary-marker, which is hidden from screen readers. */
-.letters-home summary {
+.fold summary {
   list-style: none;
 }
 
-.letters-home summary::-webkit-details-marker {
+.fold summary::-webkit-details-marker {
   display: none;
 }
 
@@ -414,17 +422,65 @@ body {
   transition: transform 120ms ease;
 }
 
-.letters-home[open] .summary-marker {
+.fold[open] .summary-marker {
   transform: rotate(90deg);
 }
 
-.letters-home[open] summary {
+.fold[open] summary {
   margin-bottom: 0.75rem;
   color: var(--text);
 }
 
 .letters-home .reset-stats {
   margin-top: 0.75rem;
+}
+
+.excluded-letters {
+  width: 100%;
+  max-width: min(42rem, 100%);
+  min-width: 0;
+}
+
+.excluded-hint {
+  margin: 0 0 0.75rem;
+  color: var(--dim);
+  font-size: 0.85rem;
+}
+
+.excluded-choices {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.5rem;
+}
+
+.excluded-letter {
+  padding: 0.25rem 0.75rem;
+  border: 1px solid var(--dim);
+  border-radius: 4px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+
+.excluded-letter:hover {
+  border-color: var(--text);
+}
+
+/* Excluded: a cross before the label, which is struck through; the color only reinforces it. */
+.excluded-letter[aria-pressed="true"] {
+  border-style: dashed;
+  color: var(--dim);
+}
+
+.excluded-letter[aria-pressed="true"] .excluded-label {
+  text-decoration: line-through;
+}
+
+.excluded-mark {
+  margin-right: 0.4em;
 }
 
 .debug {

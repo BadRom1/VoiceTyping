@@ -11,11 +11,13 @@ describe("parseOptions", () => {
       lead: undefined,
       mode: undefined,
       layout: undefined,
+      adaptive: true,
+      exclude: undefined,
     });
   });
 
   it("reads every parameter", () => {
-    expect(parseOptions("?speech=piper&debug=1&showNext=1&words=50&lead=300&mode=learn&layout=ergol")).toEqual({
+    expect(parseOptions("?speech=piper&debug=1&showNext=1&words=50&lead=300&mode=learn&layout=ergol&adaptive=0&exclude=%C5%93%C3%AF")).toEqual({
       speech: "piper",
       debug: true,
       showNext: true,
@@ -23,7 +25,37 @@ describe("parseOptions", () => {
       lead: 300,
       mode: "learn",
       layout: "ergol",
+      adaptive: false,
+      exclude: ["œ", "ï"],
     });
+  });
+
+  describe("exclude", () => {
+    it("is undefined when the URL does not say: the stored choice then applies", () => {
+      expect(parseOptions("?words=5").exclude).toBeUndefined();
+    });
+
+    it("is empty for an empty value: no letter is excluded", () => {
+      expect(parseOptions("?exclude=").exclude).toEqual([]);
+    });
+
+    it("reads each letter once, in NFC", () => {
+      expect(parseOptions("?exclude=œïœ").exclude).toEqual(["œ", "ï"]);
+      expect(parseOptions(`?exclude=${encodeURIComponent("e\u0301")}`).exclude).toEqual(["é"]);
+    });
+
+    it("ignores the base letters a–z and whitespace: only the other letters may be excluded", () => {
+      expect(parseOptions("?exclude=eœ z,ï").exclude).toEqual(["œ", ",", "ï"]);
+      expect(parseOptions("?exclude=abc").exclude).toEqual([]);
+    });
+  });
+
+  it("turns the adaptive draw off only with adaptive=0", () => {
+    expect(parseOptions("?adaptive=0").adaptive).toBe(false);
+    expect(parseOptions("?adaptive=1").adaptive).toBe(true);
+    expect(parseOptions("?adaptive=").adaptive).toBe(true);
+    expect(parseOptions("?adaptive=false").adaptive).toBe(true);
+    expect(parseOptions("?adaptive=00").adaptive).toBe(true);
   });
 
   it("accepts a query string without the leading question mark", () => {
