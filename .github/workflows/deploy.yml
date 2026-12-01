@@ -1,0 +1,114 @@
+# Tests the project, generates the Piper clips, builds the site and publishes it on GitHub Pages.
+name: Déploiement GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Each job asks for what it needs.
+permissions: {}
+
+# One deployment at a time; a deployment in progress is never cancelled.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  # Both are part of the cache key of the clips: changing one regenerates them all.
+  PIPER_TTS_VERSION: "1.8.0"
+  PIPER_VOICE: fr_FR-siwis-medium
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # The pnpm version is read from `packageManager` in package.json.
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm test
+
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # Read by actions/configure-pages to learn the base path of the site.
+      pages: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - name: Install Piper
+        run: python -m pip install "piper-tts==${PIPER_TTS_VERSION}"
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends ffmpeg
+
+      - name: Cache the Piper voice
+        id: voice
+        uses: actions/cache@v6
+        with:
+          path: .piper-voices
+          key: piper-voice-${{ env.PIPER_VOICE }}
+      - name: Download the Piper voice
+        if: steps.voice.outputs.cache-hit != 'true'
+        run: python -m piper.download_voices "${PIPER_VOICE}" --data-dir .piper-voices
+
+      # The key covers all that shapes a clip. Its last part is the word list alone: when only the
+      # list changes, the clips of the previous list are restored and the new words generated.
+      - name: Cache the clips
+        uses: actions/cache@v6
+        with:
+          path: public/clips
+          key: clips-${{ runner.os }}-piper-${{ env.PIPER_TTS_VERSION }}-${{ env.PIPER_VOICE }}-${{ hashFiles('scripts/generate-clips.ts', 'scripts/clip-plan.ts', 'scripts/piper_batch.py', 'src/infrastructure/speech/clip-manifest.ts') }}-${{ hashFiles('src/infrastructure/words/mots.json') }}
+          restore-keys: |
+            clips-${{ runner.os }}-piper-${{ env.PIPER_TTS_VERSION }}-${{ env.PIPER_VOICE }}-${{ hashFiles('scripts/generate-clips.ts', 'scripts/clip-plan.ts', 'scripts/piper_batch.py', 'src/infrastructure/speech/clip-manifest.ts') }}-
+      - name: Generate the clips
+        run: pnpm generate-clips
+        env:
+          # No .venv here: the interpreter of actions/setup-python has the piper module.
+          PIPER_PYTHON: python
+
+      - id: pages
+        uses: actions/configure-pages@v6
+      - name: Build
+        run: pnpm build --base="${BASE_PATH}/"
+        env:
+          # "/VoiceTyping" for a project site, empty for a site served at the root of its domain.
+          BASE_PATH: ${{ steps.pages.outputs.base_path }}
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
